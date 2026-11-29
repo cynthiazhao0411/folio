@@ -1,10 +1,10 @@
-# Folio: can GitHub's servers fetch a work page? (feasibility probe for background collecting)
+# Folio: can a server fetch a work page? (feasibility probe for background collecting)
 # Copy into the PRIVATE data repository as .github/workflows/folio-fetch-probe.yml, then in the
-# Actions tab choose "Folio fetch probe" → Run workflow and paste the address of one PUBLIC work
-# (no login needed). It requests that page three times, a few seconds apart, then the comments of the
-# first chapter (and its second page of comments, if there is one), and prints only status lines:
-# HTTP status, whether a challenge page came back, whether the chapters / comments were there, how
-# many, and how long it took. It saves nothing and needs no secrets. Runs only by hand.
+# Actions tab choose "Folio fetch probe" → Run workflow, paste the address of one PUBLIC work and pick
+# where it runs: on GitHub's servers, or on your own computer (needs the self-hosted runner set up
+# and running). It requests the work page three times, then the comments of the first chapter (and
+# their second page, if there is one). When the site says "too many requests" it waits as long as the
+# site asks (at most 2 minutes) and tries once more. It prints only status lines and saves nothing.
 name: Folio fetch probe
 on:
   workflow_dispatch:
@@ -12,61 +12,77 @@ on:
       work_url:
         description: Address of one public work page
         required: true
+      where:
+        description: Where to run
+        type: choice
+        options: [GitHub server, my computer]
+        default: GitHub server
 permissions:
   contents: read
 jobs:
   probe:
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
+    runs-on: ${{ inputs.where == 'my computer' && 'self-hosted' || 'ubuntu-latest' }}
+    timeout-minutes: 15
     steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
       - name: Fetch the work page
         env:
           WORK_URL: ${{ inputs.work_url }}
+          GAP: ${{ inputs.where == 'my computer' && '20' || '60' }}
+        shell: node {0}
         run: |
-          cat > probe.mjs <<'SCRIPT'
+          (async () => {
+          const GAP = +process.env.GAP || 60;               // seconds between requests
+          const sleep = s => new Promise(r => setTimeout(r, s * 1000));
           const u = new URL(process.env.WORK_URL.trim());
           const m = u.pathname.match(/\/works\/(\d+)/);
-          if (!m) { console.log('Not a work address'); process.exit(1); }
-          const url = `${u.origin}/works/${m[1]}?view_adult=true&view_full_work=true`;
+          if (!m) { console.log('Not a work address'); process.exitCode = 1; return; }
+          const headers = { 'User-Agent': 'Folio personal reader (GitHub Actions probe)', Accept: 'text/html' };
+          const tally = { ok: 0, limited: 0, blocked: 0, failed: 0 };
+          // One request; on 429 wait as long as the site asks (Retry-After, at most 120 s) and try once more
+          async function get(label, url, retry = true) {
+            const t = Date.now();
+            try {
+              const r = await fetch(url, { redirect: 'follow', headers });
+              const html = await r.text();
+              const challenge = !!r.headers.get('cf-mitigated') || /<title>\s*(Just a moment|Attention Required)|cf_chl_opt/i.test(html);
+              const login = /\/users\/login/.test(r.url) || /This work is only available to registered users/i.test(html);
+              const limited = r.status === 429;
+              const wait = Math.min(120, parseInt(r.headers.get('retry-after') || '', 10) || GAP);
+              console.log(`${label}: HTTP ${r.status} · challenge page ${challenge ? 'YES' : 'no'} · login page ${login ? 'YES' : 'no'}`
+                + ` · too many requests ${limited ? `YES (site asks to wait ${r.headers.get('retry-after') || '?'} s)` : 'no'}`
+                + ` · ${html.length} bytes · ${Date.now() - t} ms`);
+              if (limited && retry) { console.log(`  waiting ${wait} s, then one more try`); await sleep(wait); return get(label + ' (retry)', url, false); }
+              tally[limited ? 'limited' : challenge || login ? 'blocked' : r.ok ? 'ok' : 'failed']++;
+              return r.ok && !challenge && !login ? html : '';
+            } catch (e) { console.log(`${label}: request failed: ${e.message}`); tally.failed++; return ''; }
+          }
+          const workUrl = `${u.origin}/works/${m[1]}?view_adult=true&view_full_work=true`;
           let first = '';
           for (let i = 1; i <= 3; i++) {
-            const t = Date.now();
-            let line;
-            try {
-              const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Folio personal reader (GitHub Actions probe)', Accept: 'text/html' } });
-              const html = await r.text();
-              if (i === 1) first = html;
-              const challenge = /cf-mitigated/i.test([...r.headers.keys()].join(' ')) || /Just a moment|challenge-platform|cf_chl/i.test(html);
-              line = `#${i} HTTP ${r.status} · server ${r.headers.get('server') || '?'} · cf-mitigated ${r.headers.get('cf-mitigated') || '-'}`
-                + ` · challenge page ${challenge ? 'YES' : 'no'} · chapters ${/id="chapters"/.test(html) ? 'YES' : 'no'}`
-                + ` · login wall ${/users\/login|This work is only available to registered users/i.test(html) ? 'YES' : 'no'}`
-                + ` · retry-later ${/Retry later/i.test(html) || r.status === 429 ? 'YES' : 'no'} · ${html.length} bytes · ${Date.now() - t} ms`;
-            } catch (e) { line = `#${i} request failed: ${e.message}`; }
-            console.log(line);
-            await new Promise(r => setTimeout(r, 4000));
+            if (i > 1) await sleep(GAP);
+            const html = await get(`work page #${i}`, workUrl);
+            if (html) console.log(`  text there ${/id="chapters"/.test(html) ? 'YES' : 'no'} · chapters ${(html.match(/id="chapter-\d+"/g) || []).length || 1}`);
+            if (html && !first) first = html;
           }
-          // Chapter comments (for showing them at the end of each chapter later): the first chapter's
-          // comment page, and its next page if the comments are split into pages
+          // Comments (for showing them at the end of each chapter later). A work with several chapters has
+          // a page per chapter; a one-chapter work keeps its comments on the work page itself.
           const cid = (first.match(/\/works\/\d+\/chapters\/(\d+)/) || [])[1];
-          console.log(`chapters on the page: ${(first.match(/id="chapter-\d+"/g) || []).length} · first chapter id ${cid || 'not found'}`);
-          const comments = async (label, url) => {
-            const t = Date.now();
-            try {
-              const r = await fetch(url, { redirect: 'follow', headers: { 'User-Agent': 'Folio personal reader (GitHub Actions probe)', Accept: 'text/html' } });
-              const html = await r.text();
-              const n = (html.match(/<li[^>]+class="[^"]*\bcomment\b[^"]*"[^>]*id="comment_\d+"/g) || []).length;
-              const pages = Math.max(1, ...[...html.matchAll(/show_comments=true[^"]*page=(\d+)/g)].map(m => +m[1]));
-              console.log(`${label}: HTTP ${r.status} · challenge page ${/Just a moment|challenge-platform|cf_chl/i.test(html) ? 'YES' : 'no'}`
-                + ` · comments on this page ${n} · comment pages ${pages}`
-                + ` · hidden / login only ${/only visible to registered users|comments.*disabled|Comments are hidden/i.test(html) ? 'YES' : 'no'}`
-                + ` · ${html.length} bytes · ${Date.now() - t} ms`);
-              return pages;
-            } catch (e) { console.log(`${label}: request failed: ${e.message}`); return 0; }
+          const base = cid ? `${u.origin}/chapters/${cid}?show_comments=true&view_adult=true`
+                           : `${u.origin}/works/${m[1]}?show_comments=true&view_adult=true`;
+          const countComments = html => {
+            const n = (html.match(/<li[^>]+class="[^"]*\bcomment\b[^"]*"[^>]*id="comment_\d+"/g) || []).length;
+            const pages = Math.max(1, ...[...html.matchAll(/href="([^"]*show_comments[^"]*)"/g)]
+              .map(h => +((h[1].replace(/&amp;/g, '&').match(/[?&]page=(\d+)/) || [])[1] || 1)));
+            const hidden = /only visible to registered users|Comments are hidden|comments.*disabled/i.test(html);
+            console.log(`  comments on this page ${n} · comment pages ${pages} · hidden / login only ${hidden ? 'YES' : 'no'}`);
+            return pages;
           };
-          if (cid) {
-            const base = `${u.origin}/chapters/${cid}?show_comments=true&view_adult=true`;
-            const pages = await comments('chapter 1 comments, page 1', base + '#comments');
-            if (pages > 1) { await new Promise(r => setTimeout(r, 4000)); await comments('chapter 1 comments, page 2', base + '&page=2#comments'); }
-          }
-          SCRIPT
-          node probe.mjs
+          console.log(`comments: ${cid ? 'chapter page of the first chapter' : 'one-chapter work, comments on the work page'}`);
+          await sleep(GAP);
+          const c1 = await get('comments page 1', base);
+          if (c1 && countComments(c1) > 1) { await sleep(GAP); const c2 = await get('comments page 2', base + '&page=2'); if (c2) countComments(c2); }
+          console.log(`summary: ok ${tally.ok} · still too many requests after waiting ${tally.limited} · challenge / login ${tally.blocked} · other failures ${tally.failed}`);
+          })();

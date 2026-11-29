@@ -1,0 +1,299 @@
+# Folio background collecting. Lives in your PRIVATE data repository as .github/workflows/folio-fetch.yml.
+# The 收书 bookmark leaves the works to collect in fetch/tasks/ and starts this workflow
+# (repository_dispatch folio-fetch); it fetches every work on GitHub's servers, writes the same inbox files
+# the bookmark writes, and asks folio-push.yml for the one notification of the batch. When the site is
+# busy it keeps trying, with growing pauses, until each work arrives; a run that reaches its time hands
+# over to the next run, and the schedule below picks up anything left. Works that need a login or no
+# longer exist are counted as failed (the bookmark collects those in the page).
+# Run workflow (by hand): paste one or more work addresses to collect them the same way.
+# Uses only the workflow's own token (contents: write). One run at a time.
+name: Folio fetch
+on:
+  repository_dispatch:
+    types: [folio-fetch]
+  workflow_dispatch:
+    inputs:
+      works:
+        description: Work addresses to collect (one or more, from one site)
+        required: false
+      from:
+        description: Which device opens the last book when you switch back to Folio
+        type: choice
+        options: [phone, computer]
+        default: phone
+  schedule:
+    - cron: '41 */6 * * *'
+permissions:
+  contents: write
+concurrency:
+  group: folio-fetch
+  cancel-in-progress: false
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Collect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          WORKS: ${{ inputs.works }}
+          FROM: ${{ inputs.from }}
+          RUN_MINUTES: '40'
+        run: |
+          mkdir -p "$RUNNER_TEMP/fx" && cd "$RUNNER_TEMP/fx"
+          npm install --no-save --no-audit --no-fund linkedom@0.18.15 > /dev/null
+          cat > fetch.mjs <<'SCRIPT'
+          // Background collecting (run by folio-fetch.yml in the PRIVATE data repository, on GitHub's servers).
+          // The 收书 bookmark leaves a task in fetch/tasks/ (the works to collect) and wakes this workflow; it then
+          // fetches each work the same way the bookmark does in the page (collector.js, fetchWork) and writes the
+          // very same inbox file (inbox/in-<id>.html), so Folio takes it in exactly as if the bookmark had sent it.
+          // When every work of a task is done it leaves inbox/arrived.json and asks folio-push.yml for the one
+          // notification of the batch, like the bookmark.
+          //
+          // The site is busy and often answers "too many requests": a work that could not be fetched for such a
+          // reason is tried again later, with growing pauses (at most 5 minutes), until it arrives. A run stops
+          // after RUN_MINUTES and, if works are still waiting, starts the next run itself; a schedule picks up
+          // anything left over. Works that can never be fetched from here (need a login, deleted) are not
+          // retried: they are counted as failed and the bookmark can collect them in the page.
+          // Only one run at a time (concurrency in the workflow); every run handles all waiting tasks, oldest first.
+          //
+          // Environment: GITHUB_TOKEN (the workflow's own token, contents: write), REPO (owner/name), BRANCH.
+          // Optional: WORKS + FROM (a run started by hand: work addresses to collect), RUN_MINUTES, GAP_MS,
+          // BACKOFF_S, GITHUB_API (tests), NO_RELAY (tests).
+          import { parseHTML } from 'linkedom';
+
+          const env = process.env;
+          const API = (env.GITHUB_API || 'https://api.github.com') + '/repos/' + env.REPO;
+          const BRANCH = env.BRANCH || 'main';
+          const RUN_MS = (+env.RUN_MINUTES || 40) * 60e3;
+          const GAP = env.GAP_MS ? +env.GAP_MS : 5000;              // pause between page loads, to be polite to the site
+          const BACKOFF = env.BACKOFF_S ? +env.BACKOFF_S : 30;        // first pause after "too many requests", in seconds
+          const MAX_PAUSE = 300;                                      // pauses grow to at most 5 minutes
+          const KEEP_DAYS = 14;                                       // finished tasks are kept this long, then removed
+          const started = Date.now();
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+          // ---------- what the bookmark does, in Node (collector.js) ----------
+          const workId = href => ((href || '').match(/\/works\/(\d+)/) || [])[1];
+          const bareTitle = t => {
+            let s = String(t || '').trim();
+            const O = '【\\[(（{［｛〔〖', C = '】\\])）}］｝〕〗';
+            const head = new RegExp(`^[${O}][^${O}${C}]*[${C}]\\s*`), tail = new RegExp(`\\s*[${O}][^${O}${C}]*[${C}]$`);
+            for (let k = 0, m; k < 8; k++) {
+              if ((m = s.match(head)) && m[0].length < s.length) { s = s.slice(m[0].length).trim(); continue; }
+              if ((m = s.match(tail)) && m.index > 0) { s = s.slice(0, m.index).trim(); continue; }
+              break;
+            }
+            return s || String(t || '').trim();
+          };
+          const shortTitle = t => { const c = Array.from(bareTitle(t)); return c.length > 12 ? c.slice(0, 12).join('') + '…' : c.join(''); };
+
+          // Why a page could not be had: `later` = try again later (busy, challenge, network), otherwise final
+          class Miss extends Error { constructor(msg, later) { super(msg); this.later = later; } }
+          const UA = { 'User-Agent': 'Folio personal reader', Accept: 'text/html' };
+          export async function getDoc(url) {
+            let r, html;
+            try { r = await fetch(url, { redirect: 'follow', headers: UA }); html = await r.text(); }
+            catch (e) { throw new Miss('连不上网站：' + e.message, true); }
+            if (r.status === 429 || /^\s*Retry later\s*$/i.test(html.slice(0, 400).replace(/<[^>]+>/g, ''))) throw new Miss('网站说请求太多', true);
+            if (r.headers.get('cf-mitigated') || /<title>\s*(Just a moment|Attention Required)|cf_chl_opt/i.test(html)) throw new Miss('网站要人机验证', true);
+            if (r.status >= 500) throw new Miss('网站暂时出错 ' + r.status, true);
+            if (r.status === 404 || r.status === 410) throw new Miss('作品不存在或已删除', false);
+            if (/\/users\/login/.test(r.url || '')) throw new Miss('需要登录才能看', false);
+            if (!r.ok) throw new Miss('打开失败 ' + r.status, true);
+            return { html, url: r.url || url, doc: parseHTML(html).document };
+          }
+          // Start from the work's first page; pass a content notice if one is shown, then follow the page's own
+          // link to the whole work (all chapters on one page). Same steps as collector.js, fetchWork.
+          export async function fetchWork(site, id) {
+            let page = await getDoc(site + '/works/' + id), wholeDone = false;
+            const abs = href => new URL(href, page.url).href;
+            for (let hop = 0; hop < 4; hop++) {
+              const d = page.doc;
+              if (!d.querySelector('#chapters')) {
+                const go = [...d.querySelectorAll('a[href]')].find(a => /\?/.test(a.getAttribute('href')) && workId(a.getAttribute('href')) === id);
+                if (!go) throw new Miss(/only available to registered users/i.test(page.html) ? '需要登录才能看' : '打不开这篇（可能需要登录）', false);
+                page = await getDoc(abs(go.getAttribute('href')));
+                continue;
+              }
+              const whole = d.querySelector('.chapter.entire a[href]');
+              if (whole && !wholeDone) { wholeDone = true; await sleep(Math.min(800, GAP)); page = await getDoc(abs(whole.getAttribute('href'))); continue; }
+              break;
+            }
+            const title = page.doc.querySelector('.preface h2.title')?.textContent.trim() || '作品 ' + id;
+            return { id, title, html: `<meta name="folio-source" content="${site}/works/${id}">` + page.html };
+          }
+
+          // ---------- the repository (GitHub's API, with this workflow's own token) ----------
+          async function api(method, path, body, raw) {
+            const r = await fetch(API + path, {
+              method, body: body && JSON.stringify(body),
+              headers: { Authorization: 'Bearer ' + env.GITHUB_TOKEN, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
+            });
+            if (!r.ok) { const e = new Error(`GitHub ${method} ${path.split('?')[0]}: ${r.status}`); e.status = r.status; throw e; }
+            return r.status === 204 ? null : raw ? r.text() : r.json();
+          }
+          const b64 = s => Buffer.from(s, 'utf8').toString('base64');
+          // Write one file; replace it if it is there (its sha is needed); retry when the repository moved on
+          async function put(path, text, message) {
+            const body = { message, content: b64(text), branch: BRANCH };
+            for (let i = 0; i < 4; i++) {
+              try { return await api('PUT', `/contents/${path}`, body); } catch (e) {
+                if (e.status !== 422 && e.status !== 409) throw e;
+                try { body.sha = (await api('GET', `/contents/${path}?ref=${BRANCH}`)).sha; } catch { delete body.sha; }
+                await sleep(800);
+              }
+            }
+            throw new Error('仓库一直在被改动：' + path);
+          }
+          async function list(dir) {
+            try { return await api('GET', `/contents/${dir}?ref=${BRANCH}`); } catch (e) { if (e.status === 404) return []; throw e; }
+          }
+          async function readText(path) {
+            try { return await api('GET', `/contents/${path}?ref=${BRANCH}`, null, true); } catch (e) { if (e.status === 404) return null; throw e; }
+          }
+
+          // ---------- tasks: fetch/tasks/<task>.json ----------
+          // Left by the bookmark: { id, at, site, from: 'phone' | 'computer', ids: [work ids] }. This run adds the
+          // state of each work: { state: 'waiting' | 'done' | 'failed' | 'twice' (already waiting in an earlier
+          // task), tries, next, title, error, doneAt } and `notified` once the batch has been told about.
+          const taskPath = id => `fetch/tasks/${id}.json`;
+          export function newTask(urls, from = 'phone', at = Date.now()) {
+            const ids = [], sites = new Set();
+            for (const u of String(urls || '').split(/[\s,]+/).filter(Boolean)) {
+              let url; try { url = new URL(u); } catch { continue; }
+              const w = workId(url.pathname);
+              if (w && /^https?:$/.test(url.protocol)) { ids.push(w); sites.add(url.origin); }
+            }
+            if (!ids.length || sites.size !== 1) return null;
+            return { id: 't' + at + '-' + Math.random().toString(36).slice(2, 7), at, site: [...sites][0], from: from === 'computer' ? 'computer' : 'phone', ids: [...new Set(ids)] };
+          }
+          // A task as written: works with no state yet are waiting
+          function ready(t) {
+            t.ids = [...new Set((t.ids || []).map(String).filter(w => /^\d+$/.test(w)))];
+            t.works ||= {};
+            for (const w of t.ids) t.works[w] ||= { state: 'waiting', tries: 0, next: 0 };
+            return t;
+          }
+          // Tasks are read from the repository now and then (new ones arrive while a run goes on); a task already
+          // read stays as this run holds it, with its tries and pauses (only this workflow changes a task)
+          const held = new Map();
+          async function loadTasks() {
+            const seen = new Set();
+            for (const f of await list('fetch/tasks')) {
+              if (!/\.json$/.test(f.name)) continue;
+              const id = f.name.slice(0, -5);
+              seen.add(id);
+              if (held.has(id)) continue;
+              try { const t = JSON.parse(await readText(f.path)); if (t && t.id && t.site) held.set(id, ready(t)); } catch (e) { log('skipped a task that cannot be read:', f.name, e.message); }
+            }
+            for (const id of held.keys()) if (!seen.has(id)) held.delete(id);
+            return [...held.values()].sort((a, b) => a.at - b.at);
+          }
+          const saveTask = t => put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
+
+          // ---------- one batch is finished: arrived.json and the notification (as the bookmark does) ----------
+          async function finishTask(t, shelf) {
+            const done = t.ids.filter(w => t.works[w].state === 'done');
+            const failed = t.ids.filter(w => t.works[w].state === 'failed');
+            if (done.length) {
+              const lastId = done.reduce((a, b) => (t.works[b].doneAt > t.works[a].doneAt ? b : a));
+              const last = { id: lastId, title: bareTitle(t.works[lastId].title).slice(0, 80) };
+              const updated = done.filter(w => shelf.has(w)).length;
+              const titles = [...done].sort((a, b) => t.works[a].doneAt - t.works[b].doneAt).map(w => shortTitle(t.works[w].title));
+              try {
+                await put('inbox/arrived.json', JSON.stringify({ id: String(last.id), title: last.title, at: Date.now(), from: t.from }), 'inbox: arrived');
+              } catch (e) { log('arrived.json not written:', e.message); }
+              const subs = (await list('push').catch(() => [])).some?.(f => /^subscription[^/]*\.json$/.test(f.name));
+              if (subs) {
+                try {
+                  await api('POST', '/dispatches', { event_type: 'folio-collected', client_payload: { ok: done.length, failed: failed.length, updated, titles: titles.slice(0, 3), last, at: Date.now() } });
+                  log(`notification asked for: ${done.length} arrived, ${failed.length} failed, ${updated} updates`);
+                } catch (e) { log('notification not sent:', e.message); }
+              }
+            }
+            t.notified = Date.now();
+            await saveTask(t);
+          }
+
+          // ---------- the run ----------
+          export async function run() {
+            if (!env.GITHUB_TOKEN || !env.REPO) throw new Error('GITHUB_TOKEN and REPO are needed');
+            // Started by hand with work addresses: leave them as a task first, like the bookmark would
+            if (env.WORKS) {
+              const t = newTask(env.WORKS, env.FROM);
+              if (t) { await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id); log(`task ${t.id}: ${t.ids.length} works`); }
+              else log('No work addresses found in WORKS (all from one site): nothing added.');
+            }
+            const shelf = new Set(JSON.parse(await readText('inbox/library.json') || '[]').map(b => String(b.w)));
+            let fetched = 0, tasks = [], readAt = 0;
+            for (;;) {
+              // Look for new tasks every minute, and before deciding that nothing is left
+              const due = tasks.some(t => !t.notified && t.ids.some(w => t.works[w].state === 'waiting'));
+              if (!due || Date.now() - readAt > 60e3) { tasks = await loadTasks(); readAt = Date.now(); }
+              // Finished tasks: removed after two weeks
+              for (const t of tasks.filter(t => t.notified && Date.now() - t.notified > KEEP_DAYS * 864e5)) {
+                try { const f = await api('GET', `/contents/${taskPath(t.id)}?ref=${BRANCH}`); await api('DELETE', `/contents/${taskPath(t.id)}`, { message: 'fetch: cleanup', sha: f.sha, branch: BRANCH }); } catch { /* next run */ }
+                held.delete(t.id);
+              }
+              tasks = [...held.values()].sort((a, b) => a.at - b.at);
+              const open = tasks.filter(t => !t.notified);
+              // A work sent twice (still waiting in an earlier task) is fetched once
+              const waitingIn = new Map();
+              for (const t of open) for (const w of t.ids) {
+                const s = t.works[w];
+                if (s.state !== 'waiting') continue;
+                if (waitingIn.has(w) && waitingIn.get(w) !== t) { s.state = 'twice'; await saveTask(t); continue; }
+                waitingIn.set(w, t);
+              }
+              for (const t of open) if (t.ids.every(w => t.works[w].state !== 'waiting')) await finishTask(t, shelf);
+              const todo = open.flatMap(t => t.ids.filter(w => t.works[w].state === 'waiting').map(w => ({ t, w, s: t.works[w] })));
+              if (!todo.length) { log(`Nothing left to collect (${fetched} fetched in this run).`); return 'done'; }
+              // The work whose turn comes first; wait for it unless the run's time is up
+              todo.sort((a, b) => a.s.next - b.s.next || a.t.at - b.t.at);
+              const { t, w, s } = todo[0];
+              const wait = s.next - Date.now();
+              if (Date.now() + Math.max(0, wait) - started > RUN_MS) return relay(todo.length);
+              if (wait > 0) { log(`all ${todo.length} waiting works are pausing; next try in ${Math.round(wait / 1000)} s`); await sleep(wait); }
+              s.tries++;
+              try {
+                const work = await fetchWork(t.site, w);
+                await put(`inbox/in-${w}.html`, work.html, 'inbox: ' + w);
+                Object.assign(s, { state: 'done', title: work.title, doneAt: Date.now(), error: undefined });
+                fetched++;
+                log(`work ${w}: arrived (try ${s.tries})`);
+                await saveTask(t);
+              } catch (e) {
+                if (!(e instanceof Miss)) throw e;                  // the repository itself failed: stop; the next run goes on
+                if (!e.later || (e.message.startsWith('打开失败') && s.tries >= 8)) {
+                  Object.assign(s, { state: 'failed', error: e.message });
+                  log(`work ${w}: ${e.message} — not retried`);
+                  await saveTask(t);
+                } else {
+                  const pause = Math.min(MAX_PAUSE, BACKOFF * 2 ** Math.min(s.tries - 1, 6)) * (0.8 + Math.random() * 0.4);
+                  Object.assign(s, { next: Date.now() + pause * 1000, error: e.message });
+                  log(`work ${w}: ${e.message} (try ${s.tries}); again in ${Math.round(pause)} s`);
+                  if (s.tries % 5 === 0) await saveTask(t);         // the count of tries, now and then
+                }
+              }
+              await sleep(GAP);
+            }
+          }
+          // Time is up with works still waiting: start the next run (a schedule catches anything missed)
+          async function relay(n) {
+            log(`Run time is up with ${n} works still waiting: starting the next run.`);
+            if (env.NO_RELAY) return 'relay';
+            try { await api('POST', '/dispatches', { event_type: 'folio-fetch', client_payload: { relay: true, at: Date.now() } }); }
+            catch (e) { log('could not start the next run (the schedule will):', e.message); }
+            return 'relay';
+          }
+
+          if (import.meta.url === `file://${process.argv[1]}`) run().catch(e => { console.error(e.message); process.exit(1); });
+          SCRIPT
+          node fetch.mjs
