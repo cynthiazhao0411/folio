@@ -4,7 +4,8 @@
 # the bookmark writes, and asks folio-push.yml for the one notification of the batch. When the site is
 # busy it keeps trying, with growing pauses, until each work arrives; a run that reaches its time hands
 # over to the next run, and the schedule below (every two hours) picks up anything left. Works that need a login or no
-# longer exist are counted as failed (the bookmark collects those in the page).
+# longer exist are counted as failed and listed in fetch/failed.json (the bookmark offers to collect
+# those in the page).
 # Run workflow (by hand): paste one or more work addresses to collect them the same way.
 # Uses only the workflow's own token (contents: write). One run at a time.
 name: Folio fetch
@@ -59,7 +60,8 @@ jobs:
           // reason is tried again later, with growing pauses (at most 5 minutes), until it arrives. A run stops
           // after RUN_MINUTES and, if works are still waiting, starts the next run itself; a schedule picks up
           // anything left over. Works that can never be fetched from here (need a login, deleted) are not
-          // retried: they are counted as failed and the bookmark can collect them in the page.
+          // retried: they are counted as failed, listed in fetch/failed.json, and the bookmark offers to collect
+          // them in the page (where you are signed in) the next time it is tapped.
           // Only one run at a time (concurrency in the workflow); every run handles all waiting tasks, oldest first.
           //
           // Environment: GITHUB_TOKEN (the workflow's own token, contents: write), REPO (owner/name), BRANCH.
@@ -159,6 +161,19 @@ jobs:
             try { return await api('GET', `/contents/${path}?ref=${BRANCH}`, null, true); } catch (e) { if (e.status === 404) return null; throw e; }
           }
 
+          // Change a JSON file in place: read it with its sha, change it, write it; again if it moved meanwhile
+          async function updateJson(path, change, message) {
+            for (let i = 0; i < 5; i++) {
+              let sha, data;
+              try { const f = await api('GET', `/contents/${path}?ref=${BRANCH}`); sha = f.sha; data = JSON.parse(Buffer.from(f.content, 'base64').toString('utf8')); }
+              catch (e) { if (e.status !== 404) throw e; }
+              const body = { message, content: b64(JSON.stringify(change(data))), branch: BRANCH };
+              if (sha) body.sha = sha;
+              try { return await api('PUT', `/contents/${path}`, body); } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; await sleep(600 + i * 400); }
+            }
+            throw new Error('仓库一直在被改动：' + path);
+          }
+
           // ---------- tasks: fetch/tasks/<task>.json ----------
           // Left by the bookmark: { id, at, site, from: 'phone' | 'computer', ids: [work ids] }. This run adds the
           // state of each work: { state: 'waiting' | 'done' | 'failed' | 'twice' (already waiting in an earlier
@@ -199,9 +214,20 @@ jobs:
           const saveTask = t => put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
 
           // ---------- one batch is finished: arrived.json and the notification (as the bookmark does) ----------
+          // Works that cannot be had from here are listed in fetch/failed.json ({ w, site, error, at }); the
+          // bookmark offers them the next time it is tapped on that site, and fetches them in the page
           async function finishTask(t, shelf) {
             const done = t.ids.filter(w => t.works[w].state === 'done');
             const failed = t.ids.filter(w => t.works[w].state === 'failed');
+            if (failed.length) {
+              try {
+                await updateJson('fetch/failed.json', list => {
+                  list = (Array.isArray(list) ? list : []).filter(x => Date.now() - x.at < 30 * 864e5);   // a month is enough
+                  for (const w of failed) if (!list.some(x => x.w === w && x.site === t.site)) list.push({ w, site: t.site, error: t.works[w].error || '', at: Date.now() });
+                  return list;
+                }, 'fetch: failed');
+              } catch (e) { log('failed.json not written:', e.message); }
+            }
             if (done.length) {
               const lastId = done.reduce((a, b) => (t.works[b].doneAt > t.works[a].doneAt ? b : a));
               const last = { id: lastId, title: bareTitle(t.works[lastId].title).slice(0, 80) };

@@ -11,6 +11,12 @@
 //     HTML, PDF, ZIP — e.g. a public-domain library's book page) and sends the ones you pick
 // Works travel through the inbox/ folder of your own private repository (before v1.2.6: a
 // secret inbox gist); Folio collects them when it opens.
+// With the repository, works are collected in the background: the bookmark leaves the list as a task
+// (fetch/tasks/) and starts the repository's workflow (folio-fetch.yml), which fetches them on GitHub's
+// servers, so the page can be left at once; a notification follows when they have arrived. If the task
+// cannot be handed over, the works are collected here in the page as before. Works the servers could
+// not get (a login is needed, or they are gone) are offered the next time the bookmark is tapped on
+// that site, to collect here in the page.
 // If the site does not let the page talk to GitHub, the works are copied to the
 // clipboard instead, to paste into Folio.
 //
@@ -233,8 +239,8 @@
       return keep;
     } catch { return {}; }
   }
-  function rememberSent(w, html) {
-    const n = +((html || '').match(/Chapters:\s*(\d+)/) || [])[1];
+  function rememberSent(w, html, count) {
+    const n = count || +((html || '').match(/Chapters:\s*(\d+)/) || [])[1];
     if (!n) return;
     try {
       const all = JSON.parse(localStorage.getItem('folio-sent-chapters') || '{}');
@@ -318,6 +324,77 @@
         body: JSON.stringify({ event_type: 'folio-collected', client_payload: { ok, failed, updated, titles: titles.slice(0, 3), last: last || null, at: Date.now() } }) });
     } catch { /* no notification this time; the works are in the inbox all the same */ }
   }
+  // ---------- collecting in the background ----------
+  const FROM = /iPhone|iPod|Android|Mobile/i.test(navigator.userAgent) ? 'phone' : 'computer';
+  const fromB64 = t => new TextDecoder().decode(Uint8Array.from(atob(String(t).replace(/\s/g, '')), c => c.charCodeAt(0)));
+  // Leave the works as a task and start the workflow. 'now': it is running; 'later': it could not be
+  // started but the task stays (the workflow's schedule takes it within two hours). Throws when nothing
+  // was handed over (then the page collects them itself).
+  async function submitTask(ids) {
+    const id = 't' + Date.now() + '-' + Math.random().toString(36).slice(2, 7), path = `/contents/fetch/tasks/${id}.json`;
+    await api('PUT', { message: 'fetch: ' + id, branch: CFG.branch, content: utf8b64(JSON.stringify({ id, at: Date.now(), site: location.origin, from: FROM, ids })) }, path);
+    try {
+      const r = await send(API + '/dispatches', { method: 'POST', headers: { Authorization: 'Bearer ' + CFG.token, Accept: 'application/vnd.github+json' },
+        body: JSON.stringify({ event_type: 'folio-fetch', client_payload: { task: id, at: Date.now() } }) });
+      if (!r.ok) throw new Error('后台没有启动 ' + r.status);
+    } catch (e) {
+      // Not started: take the task back and collect here, or it would be collected twice
+      try { const f = await api('GET', null, path + '?ref=' + CFG.branch); await api('DELETE', { message: 'fetch: taken back', sha: f.sha, branch: CFG.branch }, path); }
+      catch { return 'later'; }
+      throw e;
+    }
+    return 'now';
+  }
+  // Collect these works: in the background when possible, otherwise here in the page.
+  // `counts`: chapters the site shows for each work, remembered as sent (so no update is offered twice)
+  async function collect(ids, counts = {}) {
+    ids = [...new Set(ids.map(String))];
+    if (CFG.repo && !blocked && ids.length) {
+      buttons([]);
+      say(`正在交给后台 ${ids.length} 篇…`);
+      try {
+        const how = await submitTask(ids);
+        saveJob(null);
+        for (const w of ids) if (counts[w]) rememberSent(w, '', counts[w]);
+        say(`已交给后台 ✓ ${ids.length} 篇\n可以离开这个页面了。${how === 'now' ? '收好后会发通知（开了收书通知的话）' : '后台没能马上启动，两小时内会自动开始收'}，打开 Folio 就在书架上。`);
+        buttons([['好', () => window.__folio.close(), true]]);
+        return;
+      } catch (e) {
+        if (e?.name === 'TypeError') blocked = true;   // the site does not let the page reach GitHub
+      }
+    }
+    return sendAll(ids);
+  }
+  // Works the background could not collect, for this site: { sha, all, mine }
+  async function failedHere() {
+    if (!CFG.repo || blocked) return null;
+    try {
+      const f = await api('GET', null, `/contents/fetch/failed.json?ref=${CFG.branch}`);
+      const all = JSON.parse(fromB64(f.content));
+      return { sha: f.sha, all, mine: all.filter(x => x.site === location.origin) };
+    } catch { return null; }
+  }
+  // Take works off that list (collected here now, or not wanted)
+  async function dropFailed(ids) {
+    for (let i = 0; i < 4; i++) {
+      const f = await failedHere();
+      if (!f) return;
+      const keep = f.all.filter(x => !(x.site === location.origin && ids.includes(String(x.w))));
+      try { await api('PUT', { message: 'fetch: failed handled', sha: f.sha, branch: CFG.branch, content: utf8b64(JSON.stringify(keep)) }, '/contents/fetch/failed.json'); return; }
+      catch (e) { if (e.status !== 409 && e.status !== 422) return; await sleep(600); }
+    }
+  }
+  function offerRetake(miss) {
+    const ids = [...new Set(miss.mine.map(x => String(x.w)))];
+    const why = [...new Set(miss.mine.map(x => x.error).filter(Boolean))].slice(0, 2).join('、') || '可能需要登录';
+    say(`后台有 ${ids.length} 篇没能收到（${why}）。\n要在这个页面补收吗？补收时请留在这个页面，直到完成。`);
+    buttons([
+      ['以后再说', start],
+      ['不要了', async () => { await dropFailed(ids); start(); }],
+      [`补收 ${ids.length} 篇`, async () => { await dropFailed(ids); sendAll(ids); }, true],
+    ]);
+  }
+
   function finish(n, extra = '', updated = 0) {
     progress(0, 0);
     if (held.length) {
@@ -388,19 +465,19 @@
     say('正在读取书架…');
     const list = (await readShelf()).filter(b => !b.done);
     if (!list.length) return finish(0, '\n书架上没有连载中的作品。');
-    const found = [];
+    const found = [], counts = {};
     for (let i = 0; i < list.length; i++) {
       say(`检查连载 ${i + 1} / ${list.length}　发现 ${found.length} 篇有更新`);
       progress(i, list.length);
       try {
         const { doc } = await getDoc(location.origin + '/works/' + list[i].w);
         const n = countOf(doc.querySelector('dl.stats dd.chapters')?.textContent);
-        if (n > list[i].c) found.push(list[i].w);
+        if (n > list[i].c) { found.push(list[i].w); counts[list[i].w] = n; }
       } catch { /* skip this one */ }
       await sleep(WAIT);
     }
     if (!found.length) return finish(0, '\n所有连载都是最新的。');
-    await sendAll(found);
+    await collect(found, counts);
   }
 
   // ---------- what kind of page is this? ----------
@@ -418,52 +495,61 @@
       : `上次的批量收书还有 ${left.length} 篇没送完（已送 ${pending.done.length} 篇），要继续吗？`);
     buttons([
       ['放弃', () => { saveJob(null); window.__folio.close(); }],
-      [failedOnly ? '重试' : '继续', () => sendAll(left, { ...pending, failed: {} }), true],
+      [failedOnly ? '重试' : '继续', () => collect(left), true],
     ]);
-  } else if (here) {
-    // A work: send it straight away
-    sendAll([here]);
-  } else if (blurbs.length) {
-    // A list: checkboxes on every work
-    const lib = await readShelf();
-    const known = new Map(lib.map(b => [b.w, b]));
-    const picked = new Set();
-    const update = () => {
-      say(`已选 ${picked.size} 篇　（书架上有新章节的已帮你勾上）`);
-      buttons([
-        [picked.size === blurbs.length ? '全不选' : '全选', () => {
-          const all = picked.size !== blurbs.length;
-          blurbs.forEach(b => { b.box.checked = all; all ? picked.add(b.id) : picked.delete(b.id); });
-          update();
-        }],
-        ['查更新', checkShelf],
-        [`送出 ${picked.size} 篇`, () => picked.size && sendAll([...picked]), true],
-      ]);
-    };
-    for (const b of blurbs) {
-      const tag = document.createElement('label');
-      tag.style.cssText = 'position:absolute;top:8px;right:8px;z-index:10;display:flex;align-items:center;gap:6px;'
-        + 'background:#f6f1e7;color:#2b2622;border-radius:999px;padding:4px 10px;font:13px/1.4 serif;box-shadow:0 2px 8px rgba(0,0,0,.18)';
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.style.cssText = 'width:18px;height:18px;accent-color:#a0522d;margin:0';
-      const mine = known.get(b.id), now = countOf(b.li.querySelector('dd.chapters')?.textContent);
-      const note = document.createElement('span');
-      if (mine) note.textContent = now > mine.c ? `书架上 · 新 +${now - mine.c} 章` : '书架上';
-      tag.append(box, note);
-      if (getComputedStyle(b.li).position === 'static') b.li.style.position = 'relative';
-      b.li.appendChild(tag);
-      marks.push(tag);
-      b.box = box;
-      if (mine && now > mine.c) { box.checked = true; picked.add(b.id); }
-      box.onchange = () => { box.checked ? picked.add(b.id) : picked.delete(b.id); update(); };
-    }
-    update();
-  } else if (fileLinks().length) {
-    pickFiles(fileLinks());
   } else {
-    say('这一页没有可以收的作品或电子书文件。可以检查书架上连载的更新。');
-    buttons([['检查书架更新', checkShelf, true]]);
+    // Works the background could not get on this site: offer them first
+    const miss = await failedHere();
+    if (miss?.mine.length) offerRetake(miss); else await start();
+  }
+
+  async function start() {
+    if (here) {
+      // A work: send it straight away
+      collect([here], { [here]: countOf(document.querySelector('dl.stats dd.chapters')?.textContent) });
+    } else if (blurbs.length) {
+      // A list: checkboxes on every work
+      const lib = await readShelf();
+      const known = new Map(lib.map(b => [b.w, b]));
+      const picked = new Set(), counts = {};
+      const update = () => {
+        say(`已选 ${picked.size} 篇　（书架上有新章节的已帮你勾上）`);
+        buttons([
+          [picked.size === blurbs.length ? '全不选' : '全选', () => {
+            const all = picked.size !== blurbs.length;
+            blurbs.forEach(b => { b.box.checked = all; all ? picked.add(b.id) : picked.delete(b.id); });
+            update();
+          }],
+          ['查更新', checkShelf],
+          [`送出 ${picked.size} 篇`, () => picked.size && collect([...picked], counts), true],
+        ]);
+      };
+      for (const b of blurbs) {
+        const tag = document.createElement('label');
+        tag.style.cssText = 'position:absolute;top:8px;right:8px;z-index:10;display:flex;align-items:center;gap:6px;'
+          + 'background:#f6f1e7;color:#2b2622;border-radius:999px;padding:4px 10px;font:13px/1.4 serif;box-shadow:0 2px 8px rgba(0,0,0,.18)';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.style.cssText = 'width:18px;height:18px;accent-color:#a0522d;margin:0';
+        const mine = known.get(b.id), now = countOf(b.li.querySelector('dd.chapters')?.textContent);
+        if (now) counts[b.id] = now;
+        const note = document.createElement('span');
+        if (mine) note.textContent = now > mine.c ? `书架上 · 新 +${now - mine.c} 章` : '书架上';
+        tag.append(box, note);
+        if (getComputedStyle(b.li).position === 'static') b.li.style.position = 'relative';
+        b.li.appendChild(tag);
+        marks.push(tag);
+        b.box = box;
+        if (mine && now > mine.c) { box.checked = true; picked.add(b.id); }
+        box.onchange = () => { box.checked ? picked.add(b.id) : picked.delete(b.id); update(); };
+      }
+      update();
+    } else if (fileLinks().length) {
+      pickFiles(fileLinks());
+    } else {
+      say('这一页没有可以收的作品或电子书文件。可以检查书架上连载的更新。');
+      buttons([['检查书架更新', checkShelf, true]]);
+    }
   }
 
   // ---------- e-book files offered on the page ----------
