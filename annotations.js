@@ -8,6 +8,11 @@
 //   { id, bookId, type: 'mark' | 'bookmark', ch, start, end, text,
 //     color: 'yellow'|'green'|'blue'|'pink', note, createdAt }
 // A note is always attached to a highlight, so every annotation looks the same on the page.
+// Since v1.4 a highlight can carry several notes, each with its own time:
+//   comments: [{ id, text, at, editedAt?, history?: [{ text, at }] }]
+// A highlight from before keeps its one note as the first of them (its earlier texts, rec.notes,
+// become that note's history) the first time it is changed; until then it is read the same way.
+// rec.note keeps all notes' text (one after another), so search and older copies of Folio see them.
 
 const COLORS = ['yellow', 'green', 'blue', 'pink'];
 const PUNCT = /[\s，。！？；：、“”‘’「」『』（）()《》【】…—,.!?;:"'[\]]/;
@@ -137,10 +142,14 @@ Object.assign(Reader, {
     if (rec.type === 'mark') this.refreshMarks();
     return rec;
   },
-  updateAnnot(rec, changes) {
+  // The notes of a highlight as a list (see commentsOf); written back with rec.note kept in step
+  setComments(rec, list) {
+    this.updateAnnot(rec, { comments: list, note: list.map(c => c.text).join('\n\n') }, true);
+  },
+  updateAnnot(rec, changes, quiet) {
     const now = Date.now();
     // Notes keep their history: each saved text is added to rec.notes with its time
-    if (changes.note && changes.note !== rec.note) (rec.notes || (rec.notes = [])).push({ text: changes.note, at: now });
+    if (!quiet && changes.note && changes.note !== rec.note) (rec.notes || (rec.notes = [])).push({ text: changes.note, at: now });
     Object.assign(rec, changes, { updatedAt: now });
     this.store?.put(rec);
     if (rec.type === 'mark') this.refreshMarks();
@@ -525,17 +534,20 @@ Object.assign(Reader, {
     const dots = COLORS.map(c =>
       `<button class="dot c-${c}${rec && rec.color === c ? ' on' : ''}" data-act="color" data-color="${c}" aria-label="${c}"></button>`).join('');
     // An existing highlight also shows its note and when it was made / last edited
+    // Each note on its own, with its time; tap one to change or delete it
+    const notes = rec ? commentsOf(rec) : [];
     const info = rec ? `
       <div class="sm-info">
-        ${rec.note ? `<div class="sm-note">${escapeHtml(rec.note)}</div>` : ''}
-        <div class="sm-date">${rec.note ? '批注' : '高亮'} · ${fmtTime(rec.updatedAt || rec.createdAt)}</div>
+        ${notes.map(c => `<div class="sm-note" data-act="edit" data-c="${c.id}">${escapeHtml(c.text)}<small>${fmtTime(c.editedAt || c.at)}${c.editedAt ? ' 改' : ''}</small></div>`).join('')}
+        <div class="sm-date">${notes.length ? `${notes.length} 条批注 · 点一条可以修改` : `高亮 · ${fmtTime(rec.updatedAt || rec.createdAt)}`}</div>
       </div>` : '';
     menu.innerHTML = `${info}
       <div class="sm-bar">
         <div class="sm-row">${dots}</div>
         <div class="sm-sep"></div>
-        <button data-act="note">${rec?.note ? '改批注' : '批注'}</button>
+        <button data-act="note">${notes.length ? '加批注' : '批注'}</button>
         <button data-act="copy">复制</button>
+        <button data-act="card">卡片</button>
         ${rec ? '<button data-act="del" class="danger">删除</button>' : ''}
       </div>`;
     menu.classList.remove('hidden');
@@ -552,7 +564,7 @@ Object.assign(Reader, {
     menu.animate([{ opacity: 0, scale: .92 }, { opacity: 1, scale: 1 }], { duration: 160, easing: 'ease-out' });
     // Ignore the click the browser may synthesize from the finger that just lifted
     const shownAt = Date.now();
-    menu.onclick = e => { if (Date.now() - shownAt > 350) this.onMenu(e.target.closest('button')); };
+    menu.onclick = e => { if (Date.now() - shownAt > 350) this.onMenu(e.target.closest('button, [data-act]')); };
   },
 
   hideSelMenu() { this.el.selMenu.classList.add('hidden'); },
@@ -571,12 +583,31 @@ Object.assign(Reader, {
     } else if (act === 'note') {
       // A note on new text also highlights it (in the last color used)
       this.hideSelMenu();
-      this.openNoteEditor(text, rec?.note || '', note => {
-        if (rec) this.updateAnnot(rec, { note });
-        else this.addAnnot({ ...base, note });
+      // A new note: added to the highlight's notes (or a new highlight with this one note)
+      this.openNoteEditor(text, '', note => {
+        if (!note) return;
+        const c = { id: uid(), text: note, at: Date.now() };
+        if (rec) this.setComments(rec, [...commentsOf(rec), c]);
+        else this.addAnnot({ ...base, note, comments: [c] });
       });
       this.el.selLayer.classList.remove('active');   // hide, but keep the layer's elements (drawSel reuses them)
       this.sel = null;
+    } else if (act === 'edit') {
+      // Change or delete one note; its earlier text is kept in its history
+      const list = commentsOf(rec), c = list.find(x => x.id === btn.dataset.c);
+      if (!c) return;
+      this.hideSelMenu();
+      this.openNoteEditor(text, c.text, note => {
+        if (!note || note === c.text) return;
+        const now = Date.now();
+        this.setComments(rec, list.map(x => x !== c ? x : { ...x, text: note, editedAt: now, history: [...(x.history || []), { text: x.text, at: x.editedAt || x.at }] }));
+      }, () => this.setComments(rec, list.filter(x => x !== c)));
+      this.el.selLayer.classList.remove('active');
+      this.sel = null;
+    } else if (act === 'card') {
+      // 书摘卡片 of the selected words (quotecard.js)
+      this.clearSel();
+      QuoteCard.open({ text, ch: this.ch }, this.book);
     } else if (act === 'copy') {
       copyText(text);
       toast('已复制');
@@ -588,13 +619,14 @@ Object.assign(Reader, {
   },
 
   // ================= Note editor =================
-  openNoteEditor(quote, initial, onSave) {
+  // `onDelete`: an existing note can also be deleted from here
+  openNoteEditor(quote, initial, onSave, onDelete) {
     const m = this.el.noteEditor;
     m.innerHTML = `
       <div class="ne-card">
         <div class="ne-quote">${escapeHtml(quote)}</div>
         <textarea maxlength="3000" placeholder="写下你的想法…">${escapeHtml(initial)}</textarea>
-        <div class="ne-actions"><button data-act="cancel">取消</button><button data-act="save" class="primary">保存</button></div>
+        <div class="ne-actions">${onDelete ? '<button data-act="delete" class="danger">删除这条</button><span class="ne-gap"></span>' : ''}<button data-act="cancel">取消</button><button data-act="save" class="primary">保存</button></div>
       </div>`;
     m.classList.remove('hidden');
     const card = m.querySelector('.ne-card'), ta = m.querySelector('textarea');
@@ -611,10 +643,19 @@ Object.assign(Reader, {
     m.onclick = e => {
       const act = e.target.closest('[data-act]')?.dataset.act;
       if (act === 'save') { onSave(ta.value.trim()); close(); }
+      else if (act === 'delete') { onDelete(); close(); }
       else if (act === 'cancel' || e.target === m) close();
     };
   },
 });
+
+// A highlight's notes, oldest first (see the record shape at the top)
+function commentsOf(rec) {
+  if (Array.isArray(rec.comments)) return rec.comments.filter(c => c && c.text);
+  if (!rec.note) return [];
+  const old = (rec.notes || []).filter(n => n.text && n.text !== rec.note);
+  return [{ id: 'c0', text: rec.note, at: rec.createdAt || 0, ...(rec.updatedAt && rec.notes?.length > 1 ? { editedAt: rec.updatedAt } : {}), ...(old.length ? { history: old } : {}) }];
+}
 
 // "11月17日 01:05"
 function fmtTime(ts) {

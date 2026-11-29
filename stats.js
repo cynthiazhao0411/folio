@@ -262,25 +262,39 @@ const StatsPage = {
       ${all && !this.bookId ? this.ratingHTML() : ''}`;
   },
 
-  // How the books you've rated are spread across 1–5 stars
+  // Ratings, without bar charts: a wall of covers per rating (best first), then the average by CP,
+  // by author and by length. Books are counted once in each group they belong to.
   ratingHTML() {
-    const rated = [...this.data.metas.values()].filter(m => m.rating);
-    if (!rated.length) return `<div class="st-rank-title">评分分布</div><div class="st-empty">还没有给书打过分<br><small>长按书架上的书，在书卡上点星星就能打分</small></div>`;
-    const counts = [5, 4, 3, 2, 1].map(n => [n, rated.filter(m => starCount(m.rating) === n)]);
-    const max = Math.max(...counts.map(([, l]) => l.length));
+    const rated = [...this.data.metas.values()].filter(m => m.rating && !m.trashedAt);
+    if (!rated.length) return `<div class="st-rank-title">评分</div><div class="st-empty">还没有给书打过分<br><small>长按书架上的书，在书卡上点星星就能打分</small></div>`;
     const avg = rated.reduce((s, m) => s + m.rating, 0) / rated.length;
+    const levels = [...new Set(rated.map(m => m.rating))].sort((a, b) => b - a);
+    const wall = levels.map(v => {
+      const list = rated.filter(m => m.rating === v).sort((a, b) => (b.lastReadAt || 0) - (a.lastReadAt || 0));
+      return `<div class="rw-row"><div class="rw-head">${starsHTML(v)}<span>${fmtRating(v)}</span><small>${list.length} 本</small></div>
+        <div class="rw-covers">${list.map(m => `<button class="rw-book" data-id="${esc(m.id)}" title="${esc(shelfName(m.title))}">${jacket(m, 'rw-cover')}</button>`).join('')}</div></div>`;
+    }).join('');
+    // Average per group, most books first; groups of one book only when there are few groups
+    const groups = (name, keyOf, sort) => {
+      const per = new Map();
+      for (const m of rated) for (const k of new Set(keyOf(m).filter(Boolean))) (per.get(k) || per.set(k, []).get(k)).push(m.rating);
+      let rows = [...per.entries()].map(([k, l]) => [k, l.reduce((a, b) => a + b, 0) / l.length, l.length]);
+      if (rows.length > 8) rows = rows.filter(r => r[2] > 1);
+      rows.sort(sort || ((a, b) => b[2] - a[2] || b[1] - a[1]));
+      if (!rows.length) return '';
+      return `<div class="rg-block"><div class="rg-title">${name}</div>${rows.slice(0, 12).map(([k, v, n]) => `
+        <div class="rg-row"><span class="rg-name">${esc(k)}</span>${starsHTML(v)}<b>${v.toFixed(1)}</b><small>${n} 本</small></div>`).join('')}</div>`;
+    };
+    const order = ['短篇', '中篇', '长篇'];
     return `
-      <div class="st-rank-title">评分分布</div>
+      <div class="st-rank-title">评分</div>
       <div class="st-rating">
-        <div class="st-avg"><b>${avg.toFixed(1)}</b><span class="st-avg-stars">${'★'.repeat(Math.round(avg))}<i>${'★'.repeat(5 - Math.round(avg))}</i></span><small>${rated.length} 本已评分</small></div>
-        <div class="st-dist">${counts.map(([n, list]) => `
-          <div class="st-dist-row" title="${list.length ? list.map(m => shelfName(m.title)).slice(0, 4).join('、') + (list.length > 4 ? ' 等' : '') : '暂无'}">
-            <span>${n}★</span>
-            <div class="st-dist-bar"><i style="width:${list.length / max * 100}%"></i></div>
-            <em>${list.length}</em>
-          </div>`).join('')}
-        </div>
-      </div>`;
+        <div class="st-avg"><b>${avg.toFixed(1)}</b>${starsHTML(avg, 'st-avg-stars')}<small>${rated.length} 本已评分</small></div>
+      </div>
+      <div class="rw-wall">${wall}</div>
+      ${groups('按 CP', m => bookValues(m, 'cp'))}
+      ${groups('按作者', m => m.authors || [])}
+      ${groups('按篇幅', m => [lenOf(m)], (a, b) => order.indexOf(a[0]) - order.indexOf(b[0]))}`;
   },
 
   chart(P) {
@@ -343,6 +357,8 @@ const StatsPage = {
     body.addEventListener('click', e => {
       const n = e.target.closest('[data-nav]');
       if (n && !n.disabled) { this.offset += +n.dataset.nav; this.render(); }
+      const rb = e.target.closest('.rw-book');            // a cover on the rating wall: its ratings and reviews
+      if (rb) Ratings.details(rb.dataset.id);
     });
     // Tooltip: hover on desktop, tap/drag across the bars on a phone
     const show = e => {

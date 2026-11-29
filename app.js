@@ -75,7 +75,8 @@ let current = null, saveTimer = null;
 // The shelf stays rendered underneath the reader, so its scroll position survives.
 let animating = false;
 // atCover: open on the book's first page, the cover (a newly collected book from a notification)
-async function openBook(id, fromCover, atCover) {
+// `at`: open at this place ({ ch, frac, pct }) instead of where the book was left (足迹: that day's place)
+async function openBook(id, fromCover, atCover, at) {
   if (animating) return;
   animating = true;
   const reader = document.getElementById('reader');
@@ -89,7 +90,7 @@ async function openBook(id, fromCover, atCover) {
     DB.putMeta(meta);
     Reader.setAnnots(await DB.notesFor(id));                  // bookmarks, highlights, notes
     reader.style.opacity = '0';                                // lay out invisibly first
-    Reader.open({ ...meta, chapters: content.chapters }, atCover ? null : meta.progress);
+    Reader.open({ ...meta, chapters: content.chapters }, atCover ? null : at || meta.progress);
     if (!meta.words) { meta.words = Reader.wordCount; DB.putMeta(meta); }   // books imported before word counts existed
     if (meta.est?.chapters?.length !== content.chapters.length || meta.est?.speed !== READ_SPEED) { meta.est = estimateBook(content.chapters); DB.putMeta(meta); }
     if (meta.t2s === undefined) { meta.t2s = Reader.t2s; DB.putMeta(meta); }  // remember the script detection
@@ -127,6 +128,7 @@ async function closeBook() {
     await Session.end(current);
     current = null;
     await renderShelf();                                       // refresh progress on the cards
+    if (page === 'foot') Foot.render(); else if (page === 'clip') Clip.render();   // the day's reading, new notes
     const card = id && document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
     if (card) {
       const r = card.getBoundingClientRect();
@@ -912,6 +914,7 @@ function showPage(p) {
   document.querySelectorAll('#bottom-nav [data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === p));
   placePill(true);
   scrollTo(0, 0);
+  if (p === 'foot') Foot.render(); else if (p === 'clip') Clip.render();   // always fresh: reading and notes change them
 }
 requestAnimationFrame(() => placePill(false));
 addEventListener('resize', () => placePill(false));

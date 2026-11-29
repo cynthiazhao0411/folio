@@ -367,15 +367,93 @@ function ratingOf(list) {
   const avg = list.reduce((s, r) => s + r.v, 0) / list.length;
   return Math.floor(avg * 2 + .5) / 2;
 }
-function rateBook(m, n) {
+// n: 0.5–5 in halves; `text`: a review written with this rating (optional, kept on the entry)
+function rateBook(m, n, text) {
   const list = m.ratings || (m.ratings = m.rating ? [{ v: m.rating, at: m.lastReadAt || Date.now() }] : []);
   const last = list[list.length - 1], now = Date.now();
-  if (last && now - last.at < RATE_FIX_MS) Object.assign(last, { v: n, at: now });
-  else list.push({ v: n, at: now, read: m.reads || 0 });
+  n = Math.min(5, Math.max(.5, Math.round(n * 2) / 2));
+  if (last && now - last.at < RATE_FIX_MS) Object.assign(last, { v: n, at: now }, text ? { text } : {});
+  else list.push({ v: n, at: now, read: m.reads || 0, ...(text ? { text } : {}) });
   m.rating = ratingOf(list);
   return m.rating;
 }
-const starCount = r => Math.round(r || 0);      // whole stars shown until half-star display arrives
+const starCount = r => Math.round(r || 0);      // whole stars (statistics by level)
+// Five stars with halves: ★ full, half, or empty
+function starsHTML(r, cls = '') {
+  const v = Math.round((r || 0) * 2) / 2;
+  return `<span class="stars5 ${cls}" aria-label="${v} 星">${[1, 2, 3, 4, 5].map(i => `<i class="${v >= i ? 'f' : v >= i - .5 ? 'h' : ''}">★</i>`).join('')}</span>`;
+}
+const fmtRating = v => (Math.round(v * 2) / 2).toFixed(1).replace(/\.0$/, '');
+// A row of five stars to tap or slide a finger over: the left half of a star is half a star.
+// onPick(v) when the finger lifts; onMove(v) while sliding.
+function starPicker(el, value, onPick, onMove) {
+  el.classList.add('star-pick');
+  el.innerHTML = [1, 2, 3, 4, 5].map(i => `<i data-i="${i}">★</i>`).join('');
+  const set = v => el.querySelectorAll('i').forEach((x, k) => { x.className = v >= k + 1 ? 'f' : v >= k + .5 ? 'h' : ''; });
+  const at = x => { const r = el.getBoundingClientRect(); return Math.min(5, Math.max(.5, Math.ceil((x - r.left) / r.width * 10) / 2)); };
+  let down = false, v = value || 0;
+  set(v);
+  el.onpointerdown = e => { e.stopPropagation(); down = true; try { el.setPointerCapture(e.pointerId); } catch {} v = at(e.clientX); set(v); onMove?.(v); };
+  el.onpointermove = e => { if (!down) return; e.stopPropagation(); v = at(e.clientX); set(v); onMove?.(v); };
+  el.onpointerup = e => { if (!down) return; e.stopPropagation(); down = false; v = at(e.clientX); set(v); onMove?.(v); onPick(v); };
+  el.onpointercancel = () => { down = false; set(v); };
+  el.onclick = e => e.stopPropagation();
+  return { set: x => set(v = x) };
+}
+
+// The ratings of one book: each with its stars, date, read-through and review; one can be deleted
+// (the book's rating is worked out again), and a new one added, with a review if you like.
+const Ratings = {
+  async details(id) {
+    const m = await DB.getMeta(id);
+    if (!m) return;
+    const list = m.ratings || (m.rating ? [{ v: m.rating, at: m.lastReadAt || 0 }] : []);
+    const date = t => t ? new Date(t).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' }) : '';
+    const s = quickSheet(`
+      <div class="pk-title">评分明细<small>${esc(bookName(m.title))}</small></div>
+      <div class="rd-avg">${starsHTML(m.rating, 'big')}<b>${m.rating ? fmtRating(m.rating) : '—'}</b><small>${list.length ? `${list.length} 次评分的平均` : '还没有评分'}</small></div>
+      <div class="rd-list">${list.map((r, i) => ({ r, i })).sort((a, b) => (b.r.at || 0) - (a.r.at || 0)).map(({ r, i }) => `
+        <div class="rd-row" data-i="${i}">
+          <div class="rd-top">${starsHTML(r.v)}<span>${fmtRating(r.v)}</span><small>${date(r.at)}${r.read ? ` · 第 ${r.read} 遍` : ''}</small><button class="rd-del" data-del="${i}">删除</button></div>
+          ${r.text ? `<div class="rd-text">${esc(r.text)}</div>` : ''}
+        </div>`).join('')}</div>
+      <div class="pk-list"><button class="pk-row strong" data-a="new"><span>${list.length ? '再评一次 · 写书评' : '评分 · 写书评'}</span></button></div>`, 'rd-sheet');
+    s.card.onclick = async e => {
+      const del = e.target.closest('[data-del]');
+      if (del) {
+        if (!del.classList.contains('sure')) { del.classList.add('sure'); del.textContent = '确定删除'; return; }
+        const meta = await DB.getMeta(id), all = meta.ratings || (meta.rating ? [{ v: meta.rating, at: meta.lastReadAt || 0 }] : []);
+        all.splice(+del.dataset.del, 1);
+        meta.ratings = all;
+        meta.rating = ratingOf(all);
+        await DB.putMeta(meta);
+        s.close(); toast('已删除这次评分'); Library.render(); this.details(id);
+        return;
+      }
+      if (e.target.closest('[data-a=new]')) { s.close(); this.rate(id); }
+    };
+  },
+  // Rate (half stars) and, if you like, write a review with it
+  async rate(id, done) {
+    const m = await DB.getMeta(id);
+    let v = 0;
+    const s = quickSheet(`
+      <div class="pk-title">评分<small>${esc(bookName(m.title))}</small></div>
+      <div class="rt-pick"></div><div class="rt-val">滑动或点星星，可以半星</div>
+      <textarea class="rt-text" maxlength="3000" placeholder="写几句书评（可以不写）"></textarea>
+      <div class="pk-list"><button class="pk-row strong" data-a="save" disabled><span>保存</span></button></div>`, 'rt-sheet');
+    const save = s.card.querySelector('[data-a=save]'), val = s.card.querySelector('.rt-val');
+    starPicker(s.card.querySelector('.rt-pick'), 0, x => { v = x; save.disabled = false; }, x => { val.textContent = `${fmtRating(x)} 星`; });
+    save.onclick = async () => {
+      if (!v) return;
+      const meta = await DB.getMeta(id), text = s.card.querySelector('.rt-text').value.trim();
+      rateBook(meta, v, text);
+      await DB.putMeta(meta);
+      if (typeof current !== 'undefined' && current?.id === id) Object.assign(current, { rating: meta.rating, ratings: meta.ratings });
+      s.close(); toast(`已评分 ${fmtRating(v)} 星${text ? '，书评已保存' : ''}`); Library.render(); done?.(meta);
+    };
+  },
+};
 
 // After finishing a book (or marking it 读完), ask for a rating — once. A book has a
 // single rating; later it can be changed from its card, never added twice.
@@ -389,33 +467,34 @@ function askRating(m) {
       <div class="rp-kicker">读完了</div>
       <div class="rp-title">${esc(bookName(m.title))}</div>
       <div class="rp-q">给这本书打个分吧</div>
-      <div class="rp-stars">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}">★</button>`).join('')}</div>
+      <div class="rp-stars"></div>
+      <div class="rp-review hidden"><textarea maxlength="3000" placeholder="写几句书评（可以不写）"></textarea><button class="rp-save">保存</button></div>
       <button class="rp-later">以后再说</button>
     </div>`;
   document.body.appendChild(root);
-  const card = root.querySelector('.rp-card'), stars = [...root.querySelectorAll('[data-n]')];
+  const card = root.querySelector('.rp-card');
   root.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
   card.animate([{ transform: 'translateY(30px) scale(.94)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 420, easing: 'cubic-bezier(.32,1.2,.6,1)' });
   const close = async () => {
     await root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).finished;
     root.remove();
   };
-  // Hovering (desktop) or sliding a finger previews the stars
-  const preview = n => stars.forEach((s, i) => s.classList.toggle('on', i < n));
-  root.querySelector('.rp-stars').addEventListener('pointerover', e => { const b = e.target.closest('[data-n]'); if (b) preview(+b.dataset.n); });
-  root.querySelector('.rp-stars').addEventListener('pointerleave', () => preview(0));
+  // Tap or slide over the stars (halves too); then a review can be added before saving
+  let v = 0;
+  const q = root.querySelector('.rp-q');
+  starPicker(root.querySelector('.rp-stars'), 0, x => {
+    v = x;
+    root.querySelector('.rp-review').classList.remove('hidden');
+  }, x => { q.textContent = `${fmtRating(x)} 星`; });
   root.addEventListener('click', async e => {
     if (e.target === root || e.target.closest('.rp-later')) return close();
-    const b = e.target.closest('[data-n]');
-    if (!b) return;
-    const n = +b.dataset.n;
-    preview(n);
-    stars.slice(0, n).forEach((s, i) => s.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.4)' }, { transform: 'scale(1)' }], { duration: 300, delay: i * 50 }));
+    if (!e.target.closest('.rp-save') || !v) return;
+    const text = root.querySelector('.rp-review textarea').value.trim();
     const meta = await DB.getMeta(m.id);
-    rateBook(meta, n);
+    rateBook(meta, v, text);
     await DB.putMeta(meta);
     if (typeof current !== 'undefined' && current?.id === m.id) Object.assign(current, { rating: meta.rating, ratings: meta.ratings });
-    setTimeout(() => { close(); toast('已评分 ' + '★'.repeat(n)); Library.render(); }, 600);
+    close(); toast(`已评分 ${fmtRating(v)} 星${text ? '，书评已保存' : ''}`); Library.render();
   });
 }
 
@@ -835,7 +914,7 @@ const Library = {
           </div>
           <div class="card-info">
             <div class="t">${esc(bookName(b.title))}</div>
-            <div class="s">${b.rating ? `<span class="stars">${'★'.repeat(starCount(b.rating))}</span>` : ''}${esc(sub)}</div>
+            <div class="s">${b.rating ? `${starsHTML(b.rating, 'stars')}` : ''}${esc(sub)}</div>
             <div class="progress"><i style="width:${st === 'done' ? 100 : pct}%"></i></div>
             ${mode === 'shelf' ? '' : cardExtra(b, i, st, pct)}
           </div>
@@ -1087,7 +1166,8 @@ const Library = {
           <div class="bc-meta">
             <div class="bc-title">${esc(bookName(b.title))}</div>
             <div class="bc-author">${esc(b.authors.join('、') || '佚名')}</div>
-            <div class="bc-stars" aria-label="评分">${[1, 2, 3, 4, 5].map(n => `<button data-rate="${n}" class="${n <= starCount(b.rating) ? 'on' : ''}">★</button>`).join('')}</div>
+            <div class="bc-stars" aria-label="评分"></div>
+            <button class="bc-rate-more" data-act="ratings">${b.ratings?.some(r => r.text) ? '评分明细 · 书评' : '评分明细'} ›</button>
           </div>
         </div>
         ${readsRow(b)}
@@ -1138,6 +1218,13 @@ const Library = {
       { duration: 520, easing: 'cubic-bezier(.32,.72,0,1)' });
 
     const openedAt = Date.now();
+    // Stars on the card: tap or slide (halves too); each rating is added, the card shows the average
+    const picker = starPicker(sheet.querySelector('.bc-stars'), b.rating, async n => {
+      if (Date.now() - openedAt < 450) { picker.set(b.rating || 0); return; }
+      sheet.querySelector('.bc-rate-hint')?.remove();
+      await this.update([id], m => { b.rating = rateBook(m, n); b.ratings = m.ratings; }, false);
+      picker.set(b.rating);
+    });
     // A drag that starts from the hold puts the card back without redrawing the shelf: the finger's
     // touch belongs to the book element, which must stay in place for the drag to go on
     root._close = () => close(0, true);
@@ -1175,16 +1262,7 @@ const Library = {
 
     sheet.addEventListener('click', async e => {
       if (Date.now() - openedAt < 450) return;              // the click that ends the long-press
-      const rate = e.target.closest('[data-rate]');
-      if (rate) {                                           // tap a star: adds a rating, the card shows the average
-        const n = +rate.dataset.rate;
-        sheet.querySelector('.bc-rate-hint')?.remove();
-        sheet.querySelectorAll('[data-rate]').forEach((x, i) => x.classList.toggle('on', i < n));
-        rate.animate([{ transform: 'scale(1.45) rotate(-12deg)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.34,1.56,.64,1)' });
-        await this.update([id], m => { b.rating = rateBook(m, n); b.ratings = m.ratings; }, false);
-        sheet.querySelectorAll('[data-rate]').forEach((x, i) => x.classList.toggle('on', i < starCount(b.rating)));
-        return;
-      }
+      if (e.target.closest('.bc-rate-more')) { Ratings.details(id); return; }
       const sb = e.target.closest('[data-st]');
       if (sb) {
         seg.querySelectorAll('[data-st]').forEach(x => x.classList.toggle('on', x === sb));
@@ -1195,7 +1273,7 @@ const Library = {
         if (sb.dataset.st === 'done' && !after.rating) {            // finished: nudge the stars on the card
           const q = sheet.querySelector('.bc-rate-hint') || Object.assign(document.createElement('div'), { className: 'bc-rate-hint', textContent: '读完了，给它打个分吧 ↑' });
           sheet.querySelector('.bc-meta').appendChild(q);
-          sheet.querySelectorAll('[data-rate]').forEach((s, i) => s.animate([{ transform: 'none' }, { transform: 'translateY(-5px) scale(1.25)' }, { transform: 'none' }], { duration: 450, delay: i * 70 }));
+          sheet.querySelectorAll('.bc-stars i').forEach((s, i) => s.animate([{ transform: 'none' }, { transform: 'translateY(-5px) scale(1.25)' }, { transform: 'none' }], { duration: 450, delay: i * 70 }));
         }
         return;
       }
@@ -1605,20 +1683,16 @@ const Library = {
     };
   },
 
+  // Several books at once: one rating for all (halves too)
   pickRating(ids, current) {
     const s = quickSheet(`
       <div class="pk-title">评分</div>
-      <div class="rate-row">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${n <= current ? 'on' : ''}">★</button>`).join('')}</div>`);
-    const stars = [...s.card.querySelectorAll('.rate-row button')];
-    s.card.onclick = async e => {
-      const b = e.target.closest('[data-n]');
-      if (!b) return;
-      const n = +b.dataset.n;
-      stars.forEach((x, i) => x.classList.toggle('on', i < n));
-      b.animate?.([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+      <div class="rate-row"></div><div class="rt-val">滑动或点星星，可以半星</div>`);
+    const val = s.card.querySelector('.rt-val');
+    starPicker(s.card.querySelector('.rate-row'), current || 0, async n => {
       await this.update(ids, m => { rateBook(m, n); });
       setTimeout(() => { s.close(); this.exitSelect(); }, 280);
-    };
+    }, n => { val.textContent = `${fmtRating(n)} 星`; });
   },
 
   async share(id) {
