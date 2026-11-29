@@ -3,7 +3,7 @@
 # (repository_dispatch folio-fetch); it fetches every work on GitHub's servers, writes the same inbox files
 # the bookmark writes, and asks folio-push.yml for the one notification of the batch. When the site is
 # busy it keeps trying, with growing pauses, until each work arrives; a run that reaches its time hands
-# over to the next run, and the schedule below picks up anything left. Works that need a login or no
+# over to the next run, and the schedule below (every two hours) picks up anything left. Works that need a login or no
 # longer exist are counted as failed (the bookmark collects those in the page).
 # Run workflow (by hand): paste one or more work addresses to collect them the same way.
 # Uses only the workflow's own token (contents: write). One run at a time.
@@ -22,7 +22,7 @@ on:
         options: [phone, computer]
         default: phone
   schedule:
-    - cron: '41 */6 * * *'
+    - cron: '41 */2 * * *'
 permissions:
   contents: write
 concurrency:
