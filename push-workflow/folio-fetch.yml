@@ -57,7 +57,7 @@ jobs:
           // notification of the batch, like the bookmark.
           //
           // The site is busy and often answers "too many requests": a work that could not be fetched for such a
-          // reason is tried again later, with growing pauses (at most 5 minutes), until it arrives. A run stops
+          // reason is tried again later, with growing pauses (at most 2 minutes), until it arrives. A run stops
           // after RUN_MINUTES and, if works are still waiting, starts the next run itself; a schedule picks up
           // anything left over. Works that can never be fetched from here (need a login, deleted) are not
           // retried: they are counted as failed, listed in fetch/failed.json, and the bookmark offers to collect
@@ -75,7 +75,7 @@ jobs:
           const RUN_MS = (+env.RUN_MINUTES || 40) * 60e3;
           const GAP = env.GAP_MS ? +env.GAP_MS : 5000;              // pause between page loads, to be polite to the site
           const BACKOFF = env.BACKOFF_S ? +env.BACKOFF_S : 30;        // first pause after "too many requests", in seconds
-          const MAX_PAUSE = 300;                                      // pauses grow to at most 5 minutes
+          const MAX_PAUSE = 120;                                      // pauses grow to at most 2 minutes
           const KEEP_DAYS = 14;                                       // finished tasks are kept this long, then removed
           const started = Date.now();
           const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -167,7 +167,9 @@ jobs:
               let sha, data;
               try { const f = await api('GET', `/contents/${path}?ref=${BRANCH}`); sha = f.sha; data = JSON.parse(Buffer.from(f.content, 'base64').toString('utf8')); }
               catch (e) { if (e.status !== 404) throw e; }
-              const body = { message, content: b64(JSON.stringify(change(data))), branch: BRANCH };
+              const next = change(data);
+              if (next === undefined) return null;                    // nothing to write
+              const body = { message, content: b64(JSON.stringify(next)), branch: BRANCH };
               if (sha) body.sha = sha;
               try { return await api('PUT', `/contents/${path}`, body); } catch (e) { if (e.status !== 409 && e.status !== 422) throw e; await sleep(600 + i * 400); }
             }
@@ -211,12 +213,46 @@ jobs:
             for (const id of held.keys()) if (!seen.has(id)) held.delete(id);
             return [...held.values()].sort((a, b) => a.at - b.at);
           }
-          const saveTask = t => put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
+          // The bookmark's page collects the same works alongside (while it stays open) and marks what it got
+          // in the task, so a task is always merged, never overwritten: for each work the further state wins
+          // (done > failed > twice > waiting); on a tie `over` wins unless `keepTies`. `over` goes into `into`.
+          const RANK = { waiting: 0, twice: 1, failed: 2, done: 3 };
+          function merge(into, over, keepTies) {
+            ready(into);
+            for (const w of into.ids) {
+              const a = into.works[w], b = over?.works?.[w], ra = RANK[a.state] ?? 0, rb = RANK[b?.state] ?? 0;
+              if (b && (rb > ra || (rb === ra && !keepTies))) into.works[w] = { ...a, ...b };
+            }
+            if (over?.notified && !into.notified) into.notified = over.notified;
+            return into;
+          }
+          // Write this run's view of a task, merged with what is in the repository; the run then holds the result
+          async function saveTask(t) {
+            let out = t;
+            await updateJson(taskPath(t.id), remote => (out = remote ? merge(ready(remote), t) : t), 'fetch: ' + t.id);
+            if (out !== t) { merge(t, out); }
+          }
+          // What the page has done meanwhile (one read): taken into the task this run holds
+          async function refresh(t) {
+            try { const remote = JSON.parse(await readText(taskPath(t.id)) || 'null'); if (remote) merge(t, ready(remote), true); }
+            catch (e) { log('task not re-read:', e.message); }
+          }
 
           // ---------- one batch is finished: arrived.json and the notification (as the bookmark does) ----------
           // Works that cannot be had from here are listed in fetch/failed.json ({ w, site, error, at }); the
           // bookmark offers them the next time it is tapped on that site, and fetches them in the page
           async function finishTask(t, shelf) {
+            // Claim the batch's one notification: only if nobody (the page) has sent it already
+            let mine = false;
+            await updateJson(taskPath(t.id), remote => {
+              const r = remote ? merge(ready(remote), t) : t;
+              mine = !r.notified;
+              if (!mine) return undefined;
+              r.notified = Date.now();
+              return r;
+            }, 'fetch: ' + t.id);
+            if (!mine) { t.notified ||= Date.now(); log(`task ${t.id}: already told about (the page finished it)`); return; }
+            t.notified = Date.now();
             const done = t.ids.filter(w => t.works[w].state === 'done');
             const failed = t.ids.filter(w => t.works[w].state === 'failed');
             if (failed.length) {
@@ -244,8 +280,6 @@ jobs:
                 } catch (e) { log('notification not sent:', e.message); }
               }
             }
-            t.notified = Date.now();
-            await saveTask(t);
           }
 
           // ---------- the run ----------
@@ -283,10 +317,14 @@ jobs:
               if (!todo.length) { log(`Nothing left to collect (${fetched} fetched in this run).`); return 'done'; }
               // The work whose turn comes first; wait for it unless the run's time is up
               todo.sort((a, b) => a.s.next - b.s.next || a.t.at - b.t.at);
-              const { t, w, s } = todo[0];
+              const { t, w } = todo[0];
+              let s = t.works[w];
               const wait = s.next - Date.now();
               if (Date.now() + Math.max(0, wait) - started > RUN_MS) return relay(todo.length);
               if (wait > 0) { log(`all ${todo.length} waiting works are pausing; next try in ${Math.round(wait / 1000)} s`); await sleep(wait); }
+              await refresh(t);
+              s = t.works[w];
+              if (s.state !== 'waiting') { log(`work ${w}: already ${t.works[w].state === 'done' ? 'collected by the page' : t.works[w].state}`); continue; }
               s.tries++;
               try {
                 const work = await fetchWork(t.site, w);

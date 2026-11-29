@@ -13,7 +13,9 @@
 // secret inbox gist); Folio collects them when it opens.
 // With the repository, works are collected in the background: the bookmark leaves the list as a task
 // (fetch/tasks/) and starts the repository's workflow (folio-fetch.yml), which fetches them on GitHub's
-// servers, so the page can be left at once; a notification follows when they have arrived. If the task
+// servers, so the page can be left at once; a notification follows when they have arrived. While the
+// page stays open it collects the same works alongside (usually much faster: the site rarely turns
+// the page away), marking each one in the task so the servers skip it. If the task
 // cannot be handed over, the works are collected here in the page as before. Works the servers could
 // not get (a login is needed, or they are gone) are offered the next time the bookmark is tapped on
 // that site, to collect here in the page.
@@ -340,10 +342,10 @@
     } catch (e) {
       // Not started: take the task back and collect here, or it would be collected twice
       try { const f = await api('GET', null, path + '?ref=' + CFG.branch); await api('DELETE', { message: 'fetch: taken back', sha: f.sha, branch: CFG.branch }, path); }
-      catch { return 'later'; }
+      catch { return { how: 'later', id }; }
       throw e;
     }
-    return 'now';
+    return { how: 'now', id };
   }
   // Collect these works: in the background when possible, otherwise here in the page.
   // `counts`: chapters the site shows for each work, remembered as sent (so no update is offered twice)
@@ -353,18 +355,87 @@
       buttons([]);
       say(`正在交给后台 ${ids.length} 篇…`);
       try {
-        const how = await submitTask(ids);
+        const task = await submitTask(ids);
         saveJob(null);
         for (const w of ids) if (counts[w]) rememberSent(w, '', counts[w]);
-        say(`已交给后台 ✓ ${ids.length} 篇\n可以离开这个页面了。${how === 'now' ? '收好后会发通知（开了收书通知的话）' : '后台没能马上启动，两小时内会自动开始收'}，打开 Folio 就在书架上。`);
-        buttons([['好', () => window.__folio.close(), true]]);
-        return;
+        return alongside(task, ids);
       } catch (e) {
         if (e?.name === 'TypeError') blocked = true;   // the site does not let the page reach GitHub
       }
     }
     return sendAll(ids);
   }
+  // The task as it is in the repository ({ sha, t }), and a change to it (written with its sha, again
+  // if the servers changed it meanwhile; `change` returns undefined to leave it as it is)
+  const RANK = { waiting: 0, twice: 1, failed: 2, done: 3 };
+  const readyTask = t => { t.works ||= {}; for (const w of t.ids) t.works[w] ||= { state: 'waiting', tries: 0, next: 0 }; return t; };
+  async function taskGet(id) {
+    const f = await api('GET', null, `/contents/fetch/tasks/${id}.json?ref=${CFG.branch}`);
+    return { sha: f.sha, t: readyTask(JSON.parse(fromB64(f.content))) };
+  }
+  async function taskUpdate(id, change) {
+    for (let i = 0; i < 5; i++) {
+      const { sha, t } = await taskGet(id);
+      const next = change(t);
+      if (next === undefined) return null;
+      try { await api('PUT', { message: 'fetch: ' + id, sha, branch: CFG.branch, content: utf8b64(JSON.stringify(next)) }, `/contents/fetch/tasks/${id}.json`); return next; }
+      catch (e) { if (e.status !== 409 && e.status !== 422) throw e; await sleep(500 + i * 300); }
+    }
+    return null;
+  }
+  // Handed over: while this page stays open it collects the same works too, one by one, skipping any
+  // the servers already have; each one it gets is marked done in the task. Whoever finishes the last
+  // work sends the batch's one notification (the task's `notified` is claimed with its sha, so never twice).
+  async function alongside(task, ids) {
+    keepAwake(true);
+    const onShelf = new Set((await readShelf().catch(() => [])).map(b => String(b.w)));
+    const head = `已交给后台 ✓ ${ids.length} 篇，现在离开也没关系，${task.how === 'now' ? '收好后会发通知' : '两小时内后台会开始收'}。`;
+    buttons([['离开', () => window.__folio.close()]]);
+    let mine = 0;
+    for (const [i, id] of ids.entries()) {
+      if (!window.__folio) return;                       // closed: the background goes on alone
+      let known = '';
+      try { known = shortTitle(blurbs.find(b => b.id === id)?.li.querySelector('h4.heading a[href*="/works/"]')?.textContent); } catch { /* not a list page */ }
+      say(`${head}\n留在这里会更快：正在一起收 ${i + 1} / ${ids.length}`, known);
+      progress(i, ids.length);
+      try {
+        const cur = await taskGet(task.id);
+        if (cur.t.works[id]?.state !== 'waiting') continue;   // the servers have it already
+        const work = await fetchWork(id);
+        say(`${head}\n留在这里会更快：正在一起收 ${i + 1} / ${ids.length}`, shortTitle(work.title));
+        if (!await deliver(work)) { blocked = false; held.length = 0; break; }   // GitHub out of reach now: the servers go on
+        rememberSent(String(id), work.html);
+        mine++;
+        await taskUpdate(task.id, t => {
+          if ((RANK[t.works[id]?.state] ?? 0) >= RANK.done) return undefined;
+          t.works[id] = { ...t.works[id], state: 'done', by: 'page', title: work.title, doneAt: Date.now() };
+          return t;
+        }).catch(() => {});
+      } catch { /* this one stays with the servers */ }
+      await sleep(WAIT);
+    }
+    keepAwake(false);
+    progress(0, 0);
+    let t;
+    try { t = (await taskGet(task.id)).t; } catch { t = null; }
+    const waiting = t ? t.ids.filter(w => t.works[w].state === 'waiting') : ids;
+    if (waiting.length) {
+      say(`已交给后台 ✓ ${ids.length} 篇${mine ? `，这里已经收好 ${mine} 篇` : ''}。\n其余 ${waiting.length} 篇后台会继续收，收好后会发通知，现在可以离开了。`);
+      buttons([['好', () => window.__folio.close(), true]]);
+      return;
+    }
+    // Everything is in: the batch's notification, unless the servers already sent it
+    let claimed = false;
+    await taskUpdate(task.id, x => { claimed = !x.notified; if (!claimed) return undefined; x.notified = Date.now(); return x; }).catch(() => { claimed = false; });
+    const done = t.ids.filter(w => t.works[w].state === 'done').sort((a, b) => t.works[a].doneAt - t.works[b].doneAt);
+    const failedN = t.ids.filter(w => t.works[w].state === 'failed').length;
+    const updated = done.filter(w => onShelf.has(w)).length;
+    const lastId = done.at(-1);
+    lastArrived = lastId ? { id: lastId, title: bareTitle(t.works[lastId].title) } : null;
+    if (claimed) await notifyBatch(done.length, failedN, done.map(w => shortTitle(t.works[w].title)), lastArrived, updated);
+    finish(done.length, failedN ? `\n${failedN} 篇没能收到（需要登录或已删除）。` : '', updated);
+  }
+
   // Works the background could not collect, for this site: { sha, all, mine }
   async function failedHere() {
     if (!CFG.repo || blocked) return null;

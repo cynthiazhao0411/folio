@@ -610,8 +610,8 @@ async function takePendingOpen() {
     return Date.now() - p.at < 10 * 60e3 ? p.url : null;
   } catch { return null; }
 }
-// Open the book that arrived, as fast as possible: if it is already on the shelf it opens at once;
-// otherwise only its own inbox file is read and imported (one request), and the rest of the batch
+// Open the book that arrived, as fast as possible: its own inbox file is read and imported (one
+// request; an update of a book on the shelf too), and the rest of the batch
 // (and the upload) follows in an ordinary sync once the book is open. A full sync comes first only
 // when that does not find it (an e-book file, or the work already collected on the other device).
 // `target`: the book the address named, if any; `how`: what brought Folio up (for the record);
@@ -657,11 +657,13 @@ async function arrive(target, how, marked) {
       if (!Sync.reading()) await Library.render();
       return;
     }
+    // Its inbox file is taken in first (one request), also when the book is already on the shelf:
+    // an update must be in before the book opens, or the old copy opens (without the new chapters,
+    // and at the cover, as nothing would say it has new ones)
+    let took = false;
+    try { took = await fetchArrived(target); } catch (e) { arrivalLog('直接取书失败：' + e.message); }
     let b = await findArrived(target);
-    if (!b) {
-      try { if (await fetchArrived(target)) { b = await findArrived(target); if (b) arrivalLog('直接从收件箱取到这本'); } }
-      catch (e) { arrivalLog('直接取书失败：' + e.message); }
-    }
+    if (b && took) arrivalLog('先从收件箱收进了这本');
     if (!b) { await Sync.check(true); b = await findArrived(target); }
     if (!b) {
       arrivalLog('书架上没找到这本书');
