@@ -57,29 +57,13 @@ async function refreshShelf(quiet = false) {
 document.getElementById('btn-refresh').onclick = () => refreshShelf();
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hiddenAt = Date.now(); noteResume(); return; }
+  if (document.hidden) { hiddenAt = Date.now(); return; }
   if (hiddenAt && Date.now() - hiddenAt > 60e3) setTimeout(() => refreshShelf(true), 900);
 });
 
-// ---------- coming back after iOS closed Folio in the background ----------
-// iPhone may close a home-screen app soon after you switch away. If that happens while a book is
-// open, and Folio is opened again within 10 minutes, it goes straight back into that book at the
-// same page instead of the shelf. Later, or after closing the book, it starts on the shelf.
-const RESUME_KEY = 'folio-resume', RESUME_MS = 10 * 60e3;
-function noteResume() {
-  try {
-    if (Sync.reading() && current) localStorage.setItem(RESUME_KEY, JSON.stringify({ id: current.id, at: Date.now() }));
-    else localStorage.removeItem(RESUME_KEY);
-  } catch { /* private mode */ }
-}
-function takeResume() {
-  try {
-    const r = JSON.parse(localStorage.getItem(RESUME_KEY) || 'null');
-    localStorage.removeItem(RESUME_KEY);
-    return r && Date.now() - r.at < RESUME_MS ? r.id : null;
-  } catch { return null; }
-}
-addEventListener('pagehide', noteResume);
+// Opening Folio always starts on the shelf (the 继续阅读 card leads back into the last book); only a
+// notification or a fresh collect opens a book by itself.
+try { localStorage.removeItem('folio-resume'); } catch {}
 document.getElementById('continue').onclick = e => {
   const id = e.currentTarget.dataset.id;
   if (id) openBook(id, e.currentTarget.querySelector('.cover'));
@@ -729,11 +713,6 @@ async function arrive(target, how, marked) {
 addEventListener('load', () => setTimeout(async () => {
   const pending = await takePendingOpen();
   const target = arrivedBook || (pending ? arrivalBook(pending) : null);
-  const resume = takeResume(), rm = resume && await DB.getMeta(resume);
-  if (!target && !fromCollect && rm && !rm.trashedAt) {
-    await openBook(resume);                                   // iOS closed Folio a moment ago: straight back in
-    return;
-  }
   await arrive(target, fromCollect ? (launchedByPush ? '点通知启动' : '打开 Folio') : pending ? '点通知启动（记录）' : '启动', fromCollect || !!pending);
   setTimeout(() => refreshShelf(true), 1200);                 // opened from the home screen: the shelf refreshes itself
 }, 300));
