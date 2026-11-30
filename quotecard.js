@@ -15,6 +15,7 @@
 // Three sizes: 方形 1:1 (1080 × 1080), 竖版 3:4 (1080 × 1440), 长图 9:16 (1080 × 1920, a phone screen;
 // taller — for 竖排 wider — when the text needs it). A small "Folio" if you like (prefs 'cardMark').
 // It opens as a page of its own (preview above, choices below; side by side on a wide window).
+// Every design shows the date the words were highlighted.
 // Drawn on a canvas in the page; nothing leaves the device until you share it.
 
 const QC_STYLES = [
@@ -115,7 +116,9 @@ const QuoteCard = {
       title: bookName(m.title), author: (m.authors || []).join('、'),
       chapter: Number.isInteger(n.ch) ? `第 ${n.ch + 1} 章` : '', color: n.color || 'yellow',
       cover: typeof bookColor === 'function' ? bookColor(m) : '#6b4a3a', sign, mark, size,
+      date: (d => `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`)(new Date(n.createdAt || Date.now())),
     };
+    info.by = [info.author, info.date].filter(Boolean).join(' · ');   // every design shows the day you marked it
     const c = document.createElement('canvas'), x = c.getContext('2d');
     (QC_STYLES.some(s => s[0] === style) ? this[style] : this.minimal).call(this, c, x, info);
     return c;
@@ -139,7 +142,7 @@ const QuoteCard = {
     x.fillStyle = '#1d1d1f'; x.font = `700 38px ${QC_SANS}`; x.textAlign = 'left';
     x.fillText(this.clip(x, I.title, W - pad * 2 - 260), pad, y);
     x.fillStyle = '#8e8a83'; x.font = `28px ${QC_SANS}`;
-    if (I.author) x.fillText(this.clip(x, I.author, W - pad * 2 - 260), pad, y + 54);
+    if (I.by) x.fillText(this.clip(x, I.by, W - pad * 2 - 260), pad, y + 54);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = '#1d1d1f'; x.font = `500 30px ${QC_SANS}`; x.fillText(I.sign, W - pad, y + 54); }
     if (I.mark) this.mark(x, W - pad, 150, '#b5b1a9', 'right');
   },
@@ -178,7 +181,7 @@ const QuoteCard = {
     x.fillStyle = '#fff'; x.textAlign = 'left'; x.font = `700 34px ${QC_SANS}`;
     x.fillText(this.clip(x, I.title, sw - 260 - (I.sign ? 180 : 0)), pad + 220, sy + 38);
     x.fillStyle = 'rgba(255,255,255,.65)'; x.font = `24px ${QC_SANS}`;
-    if (I.author) x.fillText(this.clip(x, I.author, sw - 260 - (I.sign ? 180 : 0)), pad + 220, sy + 76);
+    if (I.by) x.fillText(this.clip(x, I.by, sw - 260 - (I.sign ? 180 : 0)), pad + 220, sy + 76);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = '#4cd964'; x.font = `600 28px ${QC_SANS}`; x.fillText(I.sign, pad + sw - 30, sy + 52); }
     if (I.mark) this.mark(x, W / 2, H - 80, 'rgba(255,255,255,.75)', 'center');
   },
@@ -217,7 +220,7 @@ const QuoteCard = {
     x.fillStyle = '#111'; x.font = `800 34px ${QC_SANS}`; x.textAlign = 'left';
     x.fillText(this.clip(x, I.title, fw - 80 - (I.sign ? 180 : 0)), pad + 34, fy + 40);
     x.fillStyle = '#555'; x.font = `600 24px ${QC_SANS}`;
-    if (I.author) x.fillText(this.clip(x, I.author, fw - 80 - (I.sign ? 180 : 0)), pad + 34, fy + 80);
+    if (I.by) x.fillText(this.clip(x, I.by, fw - 80 - (I.sign ? 180 : 0)), pad + 34, fy + 80);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = '#e63946'; x.font = `italic 800 32px ${QC_SANS}`; x.fillText(I.sign, pad + fw - 30, fy + 58); }
     if (I.mark) this.mark(x, W - 70, 72, '#111', 'right');
   },
@@ -246,7 +249,7 @@ const QuoteCard = {
     x.fillStyle = gold; x.font = `700 38px ${QC_SANS}`; x.textAlign = 'left';
     x.fillText(this.clip(x, I.title, W - pad * 2 - 220), pad, y);
     x.fillStyle = 'rgba(251,239,228,.7)'; x.font = `28px ${QC_SANS}`;
-    if (I.author) x.fillText(this.clip(x, I.author, W - pad * 2 - 220), pad, y + 54);
+    if (I.by) x.fillText(this.clip(x, I.by, W - pad * 2 - 220), pad, y + 54);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = gold; x.font = `600 30px ${QC_SANS}`; x.fillText(I.sign, W - pad, y + 54); }
     if (I.mark) this.mark(x, W / 2, H - 86, 'rgba(243,210,122,.75)', 'center');
   },
@@ -282,7 +285,7 @@ const QuoteCard = {
     x.fillStyle = '#fff'; x.font = `800 40px ${QC_SANS}`; x.textAlign = 'left'; x.textBaseline = 'middle';
     x.fillText(this.clip(x, I.title, W - pad * 2 - 220), pad, y);
     x.fillStyle = 'rgba(255,255,255,.8)'; x.font = `600 28px ${QC_SANS}`;
-    if (I.author) x.fillText(this.clip(x, I.author, W - pad * 2 - 220), pad, y + 56);
+    if (I.by) x.fillText(this.clip(x, I.by, W - pad * 2 - 220), pad, y + 56);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = '#fff'; x.font = `italic 800 32px ${QC_SANS}`; x.fillText(I.sign, W - pad, y + 56); }
     if (I.mark) this.mark(x, W - pad, H - 80, 'rgba(255,255,255,.8)', 'right');
   },
@@ -337,7 +340,7 @@ const QuoteCard = {
     x.textAlign = 'center'; x.fillStyle = '#ffffff'; x.font = `700 36px ${QC_SANS}`;
     x.fillText(this.clip(x, I.title, W - pad * 2), W / 2, y);
     x.fillStyle = 'rgba(255,255,255,.65)'; x.font = `26px ${QC_SANS}`;
-    const by = [I.author, I.sign && `${I.sign} 摘`].filter(Boolean).join(' · ');
+    const by = I.by;
     if (by) x.fillText(this.clip(x, by, W - pad * 2), W / 2, y + 52);
     if (I.mark) this.mark(x, W / 2, H - 70, 'rgba(255,255,255,.55)', 'center');
   },
@@ -361,7 +364,7 @@ const QuoteCard = {
     }
     x.fillStyle = cyan; x.font = `500 24px ${QC_MONO}`; x.textAlign = 'left'; x.textBaseline = 'middle';
     x.fillText(`FOLIO // ${I.chapter ? 'CH.' + I.chapter.replace(/\D/g, '') : 'NOTE'}`, pad, 150);
-    x.textAlign = 'right'; x.fillStyle = 'rgba(79,209,255,.6)'; x.fillText(new Date().toISOString().slice(0, 10), W - pad, 150);
+    x.textAlign = 'right'; x.fillStyle = 'rgba(79,209,255,.6)'; x.fillText(I.date, W - pad, 150);
     x.fillStyle = 'rgba(79,209,255,.35)'; x.fillRect(pad, 180, W - pad * 2, 1.5);
     const top = 270 + Math.max(0, (area(H) - q.h) / 2);
     x.fillStyle = cyan; x.fillRect(pad, top + 10, 4, q.h - 20);
@@ -403,7 +406,7 @@ const QuoteCard = {
     this.vline(x, I.title, lx, top, 40, H - top - 260);
     x.fillStyle = '#8e8a83'; x.font = `26px ${QC_SANS}`;
     this.vline(x, [I.author, I.sign].filter(Boolean).join('　'), lx - 62, top + 10, 26, H - top - 280);
-    x.textAlign = 'left'; x.fillStyle = '#8e8a83'; x.font = `500 24px ${QC_SANS}`; x.fillText(I.chapter, lx - 80, H - 120);
+    x.textAlign = 'left'; x.fillStyle = '#8e8a83'; x.font = `500 24px ${QC_SANS}`; x.fillText(I.chapter, lx - 80, H - 120); x.fillText(I.date, lx - 80, H - 86);
     if (I.mark) this.mark(x, W - 70, H - 60, '#b5b1a9', 'right');
   },
   // A vertical line of mixed text: Chinese characters one under another, Latin words turned on their side
@@ -444,7 +447,7 @@ const QuoteCard = {
     x.textAlign = 'left'; x.textBaseline = 'middle'; x.fillStyle = '#c3a46a'; x.font = `600 36px ${QC_SERIF}`;
     x.fillText(this.clip(x, `《${I.title}》`, W - pad * 2 - 220), pad, y);
     x.fillStyle = '#8f877c'; x.font = `27px ${QC_SERIF}`;
-    const by = [I.author, I.chapter].filter(Boolean).join(' · ');
+    const by = [I.author, I.chapter, I.date].filter(Boolean).join(' · ');
     if (by) x.fillText(this.clip(x, by, W - pad * 2 - 220), pad, y + 54);
     if (I.sign) { x.textAlign = 'right'; x.fillStyle = '#c3a46a'; x.font = `500 30px ${QC_SANS}`; x.fillText(I.sign, W - pad, y + 54); }
     if (I.mark) this.mark(x, W - 96, 108, 'rgba(195,164,106,.6)', 'right');
@@ -464,7 +467,7 @@ const QuoteCard = {
     // running head
     x.fillStyle = '#a2988a'; x.font = `26px ${QC_SERIF}`; x.textBaseline = 'middle';
     x.textAlign = 'left'; x.fillText(this.clip(x, I.title, 560), pad, 140);
-    x.textAlign = 'right'; x.fillText(I.chapter, W - pad, 140);
+    x.textAlign = 'right'; x.fillText([I.chapter, I.date].filter(Boolean).join(' · '), W - pad, 140);
     x.fillStyle = '#e2d9c9'; x.fillRect(pad, 176, W - pad * 2, 1.5);
     // the quote with its highlight behind each line
     const top = head + Math.max(0, (area(H) - q.h) / 2);
@@ -500,7 +503,7 @@ const QuoteCard = {
     x.fillText(this.clip(x, I.title, W - pad * 2), pad, head - 150);
     x.fillStyle = 'rgba(255,255,255,.55)'; x.fillRect(pad, head - 118, 60, 2);
     x.fillStyle = 'rgba(255,255,255,.85)'; x.font = `28px ${QC_SERIF}`;
-    x.fillText(this.clip(x, [I.author, I.chapter].filter(Boolean).join(' · '), W - pad * 2), pad, head - 66);
+    x.fillText(this.clip(x, [I.author, I.chapter, I.date].filter(Boolean).join(' · '), W - pad * 2), pad, head - 66);
     this.lines(x, q, W, pad, head + 110 + Math.max(0, (area(H) - q.h) / 2), '#2b2622', QC_SERIF, false);
     x.textAlign = 'right'; x.textBaseline = 'middle'; x.fillStyle = '#8a8178';
     if (I.sign) { x.font = `500 30px ${QC_SANS}`; x.fillText(`— ${I.sign}`, W - pad, H - 130); }
