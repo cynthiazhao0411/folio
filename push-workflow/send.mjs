@@ -18,7 +18,7 @@ if (!files.length) { console.log('No device has turned notifications on (no push
 // The message: what this batch did, exactly. A manual run (no event) sends a test message.
 const ev = (() => { try { return JSON.parse(process.env.EVENT || '{}') || {}; } catch { return {}; } })();
 const ok = Math.max(0, Math.floor(+ev.ok || 0)), failed = Math.max(0, Math.floor(+ev.failed || 0));
-const titles = (Array.isArray(ev.titles) ? ev.titles : []).map(t => String(t).trim().slice(0, 24)).filter(Boolean).slice(0, 3);
+const titles = (Array.isArray(ev.titles) ? ev.titles : []).map(t => String(t).trim().slice(0, 30)).filter(Boolean).slice(0, 3);
 const manual = !('ok' in ev);
 // New books and updates of books already on the shelf are told apart (older bookmarks send no count: all new)
 const upd = Math.min(ok, Math.max(0, Math.floor(+ev.updated || 0)));
@@ -27,6 +27,8 @@ if (!manual && !ok) { console.log('Nothing arrived in this batch: no notificatio
 const names = titles.length ? titles.slice(0, 2).join('、') + (ok > 2 && titles.length ? ' 等' : '') : '';
 const notification = manual
   ? { title: 'Folio 测试通知', body: '收书通知工作正常。点开会打开 Folio。' }
+  : ev.auto   // 自动追更: serials on the shelf have new chapters (opens the shelf)
+  ? { title: `${ok} 篇连载更新了`, body: `${titles.join('、')}${ok > titles.length ? ' 等' : ''}。点开看书架。` }
   : { title: what + (failed ? `，失败 ${failed} 本` : ''),
       body: `${names ? `${names}。` : ''}${upd >= ok ? '点开更新书架。' : '点开收进书架并打开。'}${failed ? '失败的作品，再点一次收书书签可以重试。' : ''}` };
 // Tapping it opens Folio on the last work that arrived (Folio falls back to the shelf if it cannot find it)
@@ -55,7 +57,7 @@ async function sendTo(file) {
   }
   const open = new URL('./', sub.app);
   open.searchParams.set('from', 'push');
-  if (!manual && lastId) { open.searchParams.set('book', lastId); if (last.title) open.searchParams.set('t', String(last.title).slice(0, 80)); }
+  if (!manual && lastId && !ev.auto) { open.searchParams.set('book', lastId); if (last.title) open.searchParams.set('t', String(last.title).slice(0, 80)); }
   const payload = { web_push: 8030, notification: { ...notification, navigate: open.href, silent: false } };
 
   // VAPID JWT (ES256)

@@ -250,6 +250,46 @@
       localStorage.setItem('folio-sent-chapters', JSON.stringify(all));
     } catch { /* private mode: nothing to remember */ }
   }
+  // ---------- the work's comments (shown at chapter ends in Folio) ----------
+  // Read from the work's comments pages (at most 5 here; the background reads up to 15), in the same
+  // shape as push-workflow/fetch.mjs (parseComments): inbox/cm-<work>.json { w, at, list }.
+  // Best effort: a work arrives the same whether or not its comments do.
+  function parseComments(doc, authors) {
+    const out = [], own = new Set(authors.map(a => a.trim().toLowerCase()));
+    for (const li of doc.querySelectorAll('li.comment[id^="comment_"]')) {
+      const body = li.querySelector('blockquote.userstuff, .userstuff');
+      if (!body) continue;
+      const head = li.querySelector('h4.heading, h4.byline, .byline');
+      const by = (head?.querySelector('a[href*="/users/"]')?.textContent || head?.querySelector('span')?.textContent || '').trim();
+      const chap = (head?.querySelector('.parent')?.textContent || '').match(/(\d+)/);
+      const paras = [...body.querySelectorAll('p')].map(p => p.textContent.trim()).filter(Boolean);
+      const wrap = li.parentElement?.closest('li');
+      const parent = wrap && !wrap.matches('li.comment') ? wrap.previousElementSibling?.id?.replace('comment_', '') || null : null;
+      out.push({ id: li.id.replace('comment_', ''), ch: chap ? +chap[1] - 1 : null, by: by || '匿名',
+        author: li.classList.contains('byauthor') || own.has(by.toLowerCase()),
+        date: (li.querySelector('.posted, .datetime')?.textContent || '').replace(/\s+/g, ' ').trim(),
+        text: (paras.length ? paras.join('\n') : body.textContent.trim()).slice(0, 8000), parent });
+    }
+    return out;
+  }
+  async function sendComments(w) {
+    if (!CFG.repo || blocked || w.b64) return;
+    try {
+      const page = new DOMParser().parseFromString(w.html, 'text/html');
+      const authors = [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+      const url = k => `${location.origin}/works/${w.id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
+      const first = await getDoc(url(1));
+      const pages = Math.min(5, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')].map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
+      const list = parseComments(first.doc, authors);
+      for (let k = 2; k <= pages; k++) { await sleep(1200); list.push(...parseComments((await getDoc(url(k))).doc, authors)); }
+      const seen = new Set();
+      const text = JSON.stringify({ w: String(w.id), at: Date.now(), list: list.filter(c => !seen.has(c.id) && seen.add(c.id)) });
+      const path = `/contents/inbox/cm-${w.id}.json`, body = { message: 'inbox: comments ' + w.id, branch: CFG.branch, content: utf8b64(text) };
+      try { await api('PUT', body, path); }
+      catch (e) { if (e.status !== 422) throw e; body.sha = (await api('GET', null, path + '?ref=' + CFG.branch)).sha; await api('PUT', body, path); }
+    } catch (e) { console.warn('comments', e); }
+  }
+
   async function deliver(w) {
     if (!blocked) {
       try {
@@ -405,6 +445,7 @@
         say(`${head}\n留在这里会更快：正在一起收 ${i + 1} / ${ids.length}`, shortTitle(work.title));
         if (!await deliver(work)) { blocked = false; held.length = 0; break; }   // GitHub out of reach now: the servers go on
         rememberSent(String(id), work.html);
+        await sendComments(work);
         mine++;
         await taskUpdate(task.id, t => {
           if ((RANK[t.works[id]?.state] ?? 0) >= RANK.done) return undefined;
@@ -510,7 +551,7 @@
       try {
         const work = await fetchWork(id);
         say(`正在抓取 ${Math.min(n, total)} / ${total}` + hint, shortTitle(work.title));
-        if (await deliver(work)) { job.done.push(id); sent++; rememberSent(String(id), work.html); if (onShelf.has(String(id))) updated++; arrived.push(shortTitle(work.title)); lastArrived = { id, title: bareTitle(work.title) }; }
+        if (await deliver(work)) { job.done.push(id); sent++; rememberSent(String(id), work.html); if (onShelf.has(String(id))) updated++; arrived.push(shortTitle(work.title)); lastArrived = { id, title: bareTitle(work.title) }; await sendComments(work); }
         delete job.failed[id];
       } catch (e) {
         job.failed[id] = e.message;

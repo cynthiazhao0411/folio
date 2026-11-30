@@ -322,6 +322,9 @@ const Sync = {
           return { blob: new Blob([await Repo.blob(sha)]), name: info.name || n.replace(/^in-[^.]+\./, '收到的作品.'), meta: info.meta || null };
         },
         remove: group => Repo.commit('inbox: collected', { del: group.flatMap(n => ['inbox/' + n, `inbox/${n}.meta.json`]) }),
+        // the site's comments on works (cm-<work>.json, from the bookmark or the background)
+        comments: [...files.keys()].filter(p => /^inbox\/cm-\d+\.json$/.test(p)),
+        readComments: async p => JSON.parse(await dec(files.get(p))),
         shelf: { have: files.get('inbox/library.json') },
       };
     }
@@ -397,7 +400,24 @@ const Sync = {
     else if (total.count) msg.push((total.added ? '收到 ' : '') + importSummary(total));
     if (skipped) msg.push(`${skipped} 篇没有正文，已跳过`);
     if (msg.length) toast(msg.join(' · '));
+    if (box.comments?.length) await this.takeComments(box);
     if (box.shelf) await this.writeShelfList(box.shelf);
+  },
+
+  // Comments waiting in the inbox: each replaces the book's comments (the site's are the truth: new,
+  // changed and deleted ones all follow); a file whose book is not on the shelf yet waits for it
+  async takeComments(box) {
+    const byWork = new Map((await DB.allMeta()).map(m => [(m.source || '').match(/\/works\/(\d+)/)?.[1], m]));
+    const done = [];
+    for (const p of box.comments) {
+      try {
+        const c = await box.readComments(p), m = byWork.get(String(c.w));
+        if (!m) continue;
+        await DB.putComments({ bookId: m.id, at: c.at || Date.now(), list: Array.isArray(c.list) ? c.list : [] });
+        done.push(p);
+      } catch (e) { console.warn('comments', p, e); }
+    }
+    if (done.length) await Repo.commit('inbox: comments collected', { del: done });
   },
 
   // The bookmark compares this list with the site to find new chapters
@@ -408,7 +428,10 @@ const Sync = {
       const ch = stats.match(/Chapters:\s*(\d+)\s*\/\s*(\d+|\?)/);
       // c: chapters the site had when the book was last collected (its own count; Folio's count of
       // chapters can differ, e.g. a chapter without text), so 'new chapters' means really new ones
-      return w && { w, c: Math.max(ch ? +ch[1] : 0, m.chapterCount || 0), t: m.title, done: !!ch && ch[1] === ch[2] };
+      let site = '';
+      try { site = new URL(m.source).origin; } catch { /* a book without a web address */ }
+      // s: the site, so the repository's 自动追更 knows where to look
+      return w && { w, c: Math.max(ch ? +ch[1] : 0, m.chapterCount || 0), t: m.title, done: !!ch && ch[1] === ch[2], ...(site ? { s: site } : {}) };
     }).filter(Boolean);
     const text = JSON.stringify(list);
     if (this.repoMode) {

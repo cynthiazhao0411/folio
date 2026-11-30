@@ -1400,8 +1400,8 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
 .fp-h { font-size: .95em; font-weight: 600; letter-spacing: .12em; margin: 1.4em 0 .5em; }
 .fp-year { font-size: .78em; color: var(--muted); margin: .9em 0 .3em; letter-spacing: .08em; }
 .fp-book { display: flex; align-items: center; gap: .85em; padding: .55em 0; color: inherit; text-decoration: none; border-top: 1px solid var(--line); }
-.fp-cover { width: 40px; height: 56px; flex: none; border-radius: 2px 4px 4px 2px; font-size: 5px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
-.fp-info { min-width: 0; }
+.ft-cover { width: 40px; height: 56px; flex: none; border-radius: 2px 4px 4px 2px; font-size: 5px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.ft-info { min-width: 0; }
 .fp-title { font-size: .95em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fp-sub { font-size: .75em; color: var(--muted); margin-top: .2em; }
 .fp-none { color: var(--muted); font-size: .85em; }
@@ -1508,4 +1508,45 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
   .qc-stage { padding: 20px 40px 40px; }
   .qc-panel { width: 380px; border-radius: 22px 0 0 0; overflow-y: auto; padding: 24px 24px 30px; }
   .qc-page .qc-styles { flex-wrap: wrap; overflow: visible; }
+}
+
+/* ================= v1.5: comments at chapter ends, 自动追更, 自动归档 ================= */
+.ch-cmts { display: flex; align-items: center; gap: .5em; width: 100%; margin: 2.2em 0 .6em; padding: .75em 1em; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--muted); font: inherit; font-size: .82em; text-align: left; break-inside: avoid; }
+.ch-cmts span { flex: 1; letter-spacing: .1em; }
+.ch-cmts b { font-weight: 500; color: var(--fg); }
+.ch-cmts i { font-style: normal; font-size: 1.3em; line-height: 1; }
+.cm-list { max-height: 62vh; overflow-y: auto; margin: 0 -.2em; padding: 0 .2em .6em; }
+.cm-row { padding: .75em 0 .75em calc(var(--d) * 1.1em); border-top: 1px solid var(--line); }
+.cm-row[style*="--d:0"] { border-top-color: var(--line); }
+.cm-row:not([style*="--d:0"]) { border-top-style: dashed; }
+.cm-head { display: flex; align-items: baseline; gap: .5em; font-size: .82em; }
+.cm-head small { color: var(--muted); margin-left: auto; font-size: .9em; white-space: nowrap; }
+.cm-head em { font-style: normal; font-size: .82em; color: var(--accent); border: 1px solid currentColor; border-radius: 1em; padding: 0 .5em; }
+.cm-text { margin-top: .35em; font-size: .92em; line-height: 1.7; word-break: break-word; }
+.by-author .cm-text { color: var(--fg); }
+.sheet-modal.fixed:has(.cm-sheet) { z-index: 60; }
+.af-row { display: flex; align-items: center; justify-content: space-between; padding: .5em .2em .9em; }
+.af-switch { width: 50px; height: 30px; border-radius: 15px; border: none; background: var(--line); position: relative; transition: background .2s; }
+.af-switch i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .2s; }
+.af-switch.on { background: var(--accent); }
+.af-switch.on i { transform: translateX(20px); }
+.af-label { font-size: .78em; color: var(--muted); letter-spacing: .12em; margin: 0 .2em .45em; }
+.af-every { display: flex; gap: .45em; margin-bottom: 1em; }
+.af-every button { flex: 1; border: 1px solid var(--line); background: none; color: var(--fg); font: inherit; font-size: .85em; border-radius: 12px; padding: .5em 0; }
+.af-every button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+.af-last { font-size: .82em; color: var(--muted); margin: 0 .2em .8em; line-height: 1.6; }
+.af-last small { display: block; color: var(--fg); }
+.af-note { font-size: .75em; color: var(--muted); line-height: 1.6; margin: .8em .2em 0; }
+.ar-list { margin-bottom: .6em; }
+.ar-rule { display: flex; align-items: center; gap: .6em; padding: .65em 0; border-top: 1px solid var(--line); font-size: .86em; line-height: 1.5; }
+.ar-rule span { flex: 1; }
+.ar-rule button { border: none; background: none; color: var(--muted); font: inherit; font-size: .9em; }
+.ar-form { display: flex; flex-direction: column; gap: .7em; margin-bottom: .9em; font-size: .9em; }
+.ar-form label { display: flex; align-items: center; gap: .5em; flex-wrap: wrap; }
+.ar-form select, .ar-form input { font: inherit; font-size: 16px; border: 1px solid var(--line); border-radius: 10px; padding: .45em .6em; background: var(--bg); color: var(--fg); min-width: 0; }
+.ar-form .ar-value, .ar-form .ar-tags { flex: 1; width: 100%; }
+/* 双栏 (a wide window): a soft fold down the middle of the two pages */
+.view.spread:not(.on-front):not(.on-end) .stack-fold, .view.spread:not(.on-front):not(.on-end)::after {
+  content: ''; position: absolute; top: 9%; bottom: 9%; left: 50%; width: 1px; z-index: 2; pointer-events: none;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--fg) 14%, transparent) 20%, color-mix(in srgb, var(--fg) 14%, transparent) 80%, transparent);
 }

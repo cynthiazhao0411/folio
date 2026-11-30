@@ -7,6 +7,9 @@
 # longer exist are counted as failed and listed in fetch/failed.json (the bookmark offers to collect
 # those in the page).
 # Run workflow (by hand): paste one or more work addresses to collect them the same way.
+# 自动追更: on the schedule (as often as Folio's 自动追更 setting says, fetch/auto.json) or when asked
+# (Folio's 立即检查, or Run workflow with "check"), serials on the shelf with new chapters are collected
+# the same way, with one notification. Each work's comments come too (inbox/cm-<work>.json).
 # Uses only the workflow's own token (contents: write). One run at a time.
 name: Folio fetch
 on:
@@ -17,6 +20,10 @@ on:
       works:
         description: Work addresses to collect (one or more, from one site)
         required: false
+      check:
+        description: 自动追更 - check the serials on the shelf for new chapters now
+        type: boolean
+        default: false
       from:
         description: Which device opens the last book when you switch back to Folio
         type: choice
@@ -44,6 +51,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
           WORKS: ${{ inputs.works }}
           FROM: ${{ inputs.from }}
+          CHECK: ${{ github.event.client_payload.check || inputs.check }}
           RUN_MINUTES: '40'
         run: |
           mkdir -p "$RUNNER_TEMP/fx" && cd "$RUNNER_TEMP/fx"
@@ -65,7 +73,7 @@ jobs:
           // Only one run at a time (concurrency in the workflow); every run handles all waiting tasks, oldest first.
           //
           // Environment: GITHUB_TOKEN (the workflow's own token, contents: write), REPO (owner/name), BRANCH.
-          // Optional: WORKS + FROM (a run started by hand: work addresses to collect), RUN_MINUTES, GAP_MS,
+          // Optional: WORKS + FROM (a run started by hand: work addresses to collect), CHECK (自动追更 now), RUN_MINUTES, GAP_MS,
           // BACKOFF_S, GITHUB_API (tests), NO_RELAY (tests).
           import { parseHTML } from 'linkedom';
 
@@ -129,7 +137,46 @@ jobs:
               break;
             }
             const title = page.doc.querySelector('.preface h2.title')?.textContent.trim() || '作品 ' + id;
-            return { id, title, html: `<meta name="folio-source" content="${site}/works/${id}">` + page.html };
+            const authors = [...page.doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+            const chapters = +((page.doc.querySelector('dl.stats dd.chapters')?.textContent || '').match(/(\d+)/) || [])[1] || 0;
+            return { id, title, authors, chapters, html: `<meta name="folio-source" content="${site}/works/${id}">` + page.html };
+          }
+
+          // ---------- the site's comments on a work (shown at the end of each chapter in Folio) ----------
+          // Read from the work's comments pages (the whole work's comments, each saying which chapter it is on),
+          // at most 15 pages. Each comment: { id, ch (chapter index, or null for the whole work), by, author
+          // (written by the work's author), date, text, parent (the comment it answers) }. The same reading is
+          // in collector.js (the bookmark), so both send the same file: inbox/cm-<work>.json { w, at, list }.
+          export function parseComments(doc, authors = []) {
+            const out = [], own = new Set(authors.map(a => a.trim().toLowerCase()));
+            for (const li of doc.querySelectorAll('li.comment[id^="comment_"]')) {
+              const body = li.querySelector('blockquote.userstuff, .userstuff');
+              if (!body) continue;                                             // a deleted or hidden comment
+              const head = li.querySelector('h4.heading, h4.byline, .byline');
+              const by = (head?.querySelector('a[href*="/users/"]')?.textContent || head?.querySelector('span')?.textContent || '').trim();
+              const chap = (head?.querySelector('.parent')?.textContent || '').match(/(\d+)/);
+              const paras = [...body.querySelectorAll('p')].map(p => p.textContent.trim()).filter(Boolean);
+              // a reply sits in <li><ol class="thread"> right after the comment it answers
+              const wrap = li.parentElement?.closest('li');
+              const parent = wrap && !wrap.matches('li.comment') ? wrap.previousElementSibling?.id?.replace('comment_', '') || null : null;
+              out.push({
+                id: li.id.replace('comment_', ''), ch: chap ? +chap[1] - 1 : null, by: by || '匿名',
+                author: li.classList.contains('byauthor') || own.has(by.toLowerCase()),
+                date: (li.querySelector('.posted, .datetime')?.textContent || '').replace(/\s+/g, ' ').trim(),
+                text: (paras.length ? paras.join('\n') : body.textContent.trim()).slice(0, 8000), parent,
+              });
+            }
+            return out;
+          }
+          export async function fetchComments(site, id, authors) {
+            const url = k => `${site}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
+            const first = await getDoc(url(1));
+            const pages = Math.min(15, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')]
+              .map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
+            const list = parseComments(first.doc, authors);
+            for (let k = 2; k <= pages; k++) { await sleep(GAP); list.push(...parseComments((await getDoc(url(k))).doc, authors)); }
+            const seen = new Set();
+            return list.filter(c => !seen.has(c.id) && seen.add(c.id));
           }
 
           // ---------- the repository (GitHub's API, with this workflow's own token) ----------
@@ -238,6 +285,46 @@ jobs:
             catch (e) { log('task not re-read:', e.message); }
           }
 
+          // ---------- 自动追更: is there anything new in the serials on the shelf? ----------
+          // Folio keeps its settings in fetch/auto.json ({ on, every: hours }) and the shelf list in
+          // inbox/library.json ({ w, c: chapters it has, done, s: site }). When `every` hours have passed since
+          // the last check (the schedule runs every two hours), or when asked (立即检查: repository_dispatch with
+          // { check: true }), each unfinished work's first page is read for its chapter count, politely and with
+          // a few tries when the site is busy. Works with more chapters than the shelf's are collected as one
+          // task (from: 'auto'), whose one notification says how many serials have new chapters and opens the
+          // shelf. What was found is left in fetch/auto-state.json for Folio's 自动追更 panel.
+          const chaptersOf = doc => +((doc.querySelector('dl.stats dd.chapters')?.textContent || '').match(/(\d+)/) || [])[1] || 0;
+          export async function autoCheck(force) {
+            const cfg = { on: true, every: 6, ...JSON.parse(await readText('fetch/auto.json') || '{}') };
+            const state = JSON.parse(await readText('fetch/auto-state.json') || '{}');
+            if (!force && (!cfg.on || Date.now() - (state.last || 0) < cfg.every * 3600e3 - 20 * 60e3)) return null;
+            const list = JSON.parse(await readText('inbox/library.json') || '[]').filter(b => b && !b.done && b.s && b.w);
+            log(`自动追更: checking ${list.length} serials${force ? ' (asked for)' : ''}`);
+            const found = [], missed = [];
+            for (const b of list) {
+              let n = 0;
+              for (let k = 0; k < 4 && !n; k++) {
+                try { n = chaptersOf((await getDoc(`${b.s}/works/${b.w}?view_adult=true`)).doc) || -1; }
+                catch (e) { if (!(e instanceof Miss) || !e.later) { n = -1; break; } await sleep(Math.min(MAX_PAUSE, BACKOFF * 2 ** k) * 1000); }
+                await sleep(GAP);
+              }
+              if (n > b.c) found.push({ w: String(b.w), t: b.t || '', s: b.s, c: b.c, n });
+              else if (!n) missed.push(String(b.w));
+            }
+            const tasks = [];
+            for (const site of new Set(found.map(f => f.s))) {
+              const mine = found.filter(f => f.s === site), at = Date.now();
+              const t = { id: 'auto' + at + '-' + Math.random().toString(36).slice(2, 6), at, site, from: 'auto', auto: true,
+                ids: mine.map(f => f.w), gains: Object.fromEntries(mine.map(f => [f.w, f.n - f.c])) };
+              await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
+              tasks.push(t.id);
+            }
+            const out = { last: Date.now(), checked: list.length, found: found.map(({ w, t, c, n }) => ({ w, t, c, n })), missed };
+            await put('fetch/auto-state.json', JSON.stringify(out), 'fetch: auto check');
+            log(`自动追更: ${found.length} with new chapters${missed.length ? `, ${missed.length} not reachable this time` : ''}`);
+            return out;
+          }
+
           // ---------- one batch is finished: arrived.json and the notification (as the bookmark does) ----------
           // Works that cannot be had from here are listed in fetch/failed.json ({ w, site, error, at }); the
           // bookmark offers them the next time it is tapped on that site, and fetches them in the page
@@ -268,7 +355,15 @@ jobs:
               const lastId = done.reduce((a, b) => (t.works[b].doneAt > t.works[a].doneAt ? b : a));
               const last = { id: lastId, title: bareTitle(t.works[lastId].title).slice(0, 80) };
               const updated = done.filter(w => shelf.has(w)).length;
-              const titles = [...done].sort((a, b) => t.works[a].doneAt - t.works[b].doneAt).map(w => shortTitle(t.works[w].title));
+              const titles = [...done].sort((a, b) => t.works[a].doneAt - t.works[b].doneAt).map(w => shortTitle(t.works[w].title) + (t.gains?.[w] ? ` +${t.gains[w]} 章` : ''));
+              // 自动追更: one notification for the serials that moved on; it opens the shelf, nothing opens by itself
+              if (t.auto) {
+                if ((await list('push').catch(() => [])).some?.(f => /^subscription[^/]*\.json$/.test(f.name))) {
+                  try { await api('POST', '/dispatches', { event_type: 'folio-collected', client_payload: { ok: done.length, failed: failed.length, updated: done.length, titles: titles.slice(0, 3), auto: true, at: Date.now() } }); }
+                  catch (e) { log('notification not sent:', e.message); }
+                }
+                return;
+              }
               try {
                 await put('inbox/arrived.json', JSON.stringify({ id: String(last.id), title: last.title, at: Date.now(), from: t.from }), 'inbox: arrived');
               } catch (e) { log('arrived.json not written:', e.message); }
@@ -291,6 +386,7 @@ jobs:
               if (t) { await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id); log(`task ${t.id}: ${t.ids.length} works`); }
               else log('No work addresses found in WORKS (all from one site): nothing added.');
             }
+            try { await autoCheck(env.CHECK === 'true' || env.CHECK === '1'); } catch (e) { log('自动追更 check failed:', e.message); }
             const shelf = new Set(JSON.parse(await readText('inbox/library.json') || '[]').map(b => String(b.w)));
             let fetched = 0, tasks = [], readAt = 0;
             for (;;) {
@@ -329,10 +425,17 @@ jobs:
               try {
                 const work = await fetchWork(t.site, w);
                 await put(`inbox/in-${w}.html`, work.html, 'inbox: ' + w);
-                Object.assign(s, { state: 'done', title: work.title, doneAt: Date.now(), error: undefined });
+                Object.assign(s, { state: 'done', title: work.title, doneAt: Date.now(), error: undefined, chapters: work.chapters || undefined });
                 fetched++;
                 log(`work ${w}: arrived (try ${s.tries})`);
                 await saveTask(t);
+                // its comments, if the site lets us have them now (otherwise next time it is collected)
+                try {
+                  await sleep(GAP);
+                  const list = await fetchComments(t.site, w, work.authors);
+                  await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list }), 'inbox: comments ' + w);
+                  log(`work ${w}: ${list.length} comments`);
+                } catch (e) { log(`work ${w}: comments not had (${e.message})`); }
               } catch (e) {
                 if (!(e instanceof Miss)) throw e;                  // the repository itself failed: stop; the next run goes on
                 if (!e.later || (e.message.startsWith('打开失败') && s.tries >= 8)) {

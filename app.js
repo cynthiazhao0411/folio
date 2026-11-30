@@ -104,6 +104,7 @@ async function openBook(id, fromCover, atCover, at) {
     DB.putMeta(meta);
     Reader.setAnnots(await DB.notesFor(id));                  // bookmarks, highlights, notes
     reader.style.opacity = '0';                                // lay out invisibly first
+    await Comments.load(id);                                     // the site's comments at chapter ends
     Reader.open({ ...meta, chapters: content.chapters }, atCover ? null : at || meta.progress);
     if (!meta.words) { meta.words = Reader.wordCount; DB.putMeta(meta); }   // books imported before word counts existed
     if (meta.est?.chapters?.length !== content.chapters.length || meta.est?.speed !== READ_SPEED) { meta.est = estimateBook(content.chapters); DB.putMeta(meta); }
@@ -358,7 +359,7 @@ async function importBooks(sources, open = true, onProgress) {
       cleanBookTitle(info);                                     // no 【…】 (…) at either end of a title
       for (const k of ['readMs', 'reads', 'run', 'finished', 'readThroughs', 'cover', 'coverColor', 'pinned', 'folder', 'userTags', 'rating', 'status', 'hidden', 'renamed', 'palette', 'cp', 'folderId', 'ratePromptedReads', 'isNew'])
         if (old?.[k] !== undefined) keep[k] = old[k];
-      for (const k of ['ratings', 'reviews', 'versions', 'newChapters'])
+      for (const k of ['ratings', 'reviews', 'versions', 'newChapters', 'autoApplied'])
         if (old?.[k] !== undefined) keep[k] = old[k];
       if (old?.renamed) info.title = old.title;
       if (old?.titleTags) info.titleTags = [...new Set([...old.titleTags, ...(info.titleTags || [])])];
@@ -370,7 +371,8 @@ async function importBooks(sources, open = true, onProgress) {
       if (added > 0) keep.newChapters = (keep.newChapters || 0) + added;
       // Text first, record second: a failure in between can never leave a record without text
       await DB.putContent({ id: book.id, chapters });
-      await DB.putMeta({
+      // 自动归档: rules this book matches put it in a folder and give it tags (auto.js), once per rule
+      await DB.putMeta(await AutoRules.apply({
         ...info,
         ...keep,
         versions,
@@ -381,7 +383,7 @@ async function importBooks(sources, open = true, onProgress) {
         ...(old ? {} : { isNew: true }),                     // the 新 mark, until the book is first opened
         lastReadAt: old?.lastReadAt,
         progress: old?.progress,
-      });
+      }));
       const [m, c] = await Promise.all([DB.getMeta(book.id), DB.getContent(book.id)]);   // read back to be sure
       if (!m || !c?.chapters?.length) throw new Error('写入后读不到，没有保存成功');
       if (old) updated++;
@@ -758,6 +760,8 @@ document.getElementById('btn-more').onclick = async () => {
   Sheet.open(moreSheet);
 };
 document.getElementById('btn-sync').onclick = async () => { await Sheet.close(moreSheet); Sync.openPanel(); };
+document.getElementById('btn-auto').onclick = async () => { await Sheet.close(moreSheet); AutoFollow.open(); };
+document.getElementById('btn-rules').onclick = async () => { await Sheet.close(moreSheet); AutoRules.open(); };
 document.getElementById('btn-tags').onclick = async () => { await Sheet.close(moreSheet); Library.openTags(); };
 document.getElementById('btn-trash').onclick = async () => { await Sheet.close(moreSheet); Library.openTrash(); };
 document.getElementById('btn-more-close').onclick = () => Sheet.close(moreSheet);

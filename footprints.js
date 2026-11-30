@@ -115,7 +115,7 @@ const Foot = {
     if (fmtChars(e.chars)) parts.push(fmtChars(e.chars));
     const sub = parts.join(' · ') || (e.old ? '这天读过（早期记录没有细节）' : (m.authors || []).join('、'));
     return `<a href="#" class="fp-book" data-id="${esc(m.id)}"${e.to ? ` data-to='${esc(JSON.stringify(e.to))}'` : ''}>
-      ${jacket(m, 'fp-cover')}<div class="fp-info"><div class="fp-title">${esc(bookName(m.title))}${e.done ? '<em class="fp-done">读完</em>' : ''}</div><div class="fp-sub">${esc(sub)}</div></div></a>`;
+      ${jacket(m, 'ft-cover')}<div class="ft-info"><div class="fp-title">${esc(bookName(m.title))}${e.done ? '<em class="fp-done">读完</em>' : ''}</div><div class="fp-sub">${esc(sub)}</div></div></a>`;
   },
   booksOf(day) {
     return [...(this.data.days.get(day) || new Map()).entries()].sort((a, b) => b[1].at - a[1].at)

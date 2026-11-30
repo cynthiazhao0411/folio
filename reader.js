@@ -70,15 +70,20 @@ const Reader = {
   },
 
   W() { return this.el.stack.clientWidth; },
+  // 双栏: on a wide window (a computer) a screen shows two pages side by side, like an open book.
+  // Turning still moves a whole screen; the cover, the book's info page and The End each keep a
+  // screen of their own. A narrower window goes back to one page, at the same place (layoutId).
+  spread() { const W = this.W(), H = this.el.stack.clientHeight; return W >= 960 && W > H * 1.25; },
 
   // Ensure sheet `v` has chapter `ch` laid out (cached); returns its page count
   ensure(v, ch) {
     if (v.ch === ch && v.layout === this.layoutId) return v.pages;
     const c = this.book.chapters[ch];
-    const W = this.W();
-    const pad = Math.round(Math.max(24, W * 0.075));
+    const W = this.W(), spread = this.spread();
+    const pad = spread ? Math.round(Math.max(40, W * 0.045)) : Math.round(Math.max(24, W * 0.075));
     v.flow.style.setProperty('--pad', pad + 'px');
-    v.flow.style.columnWidth = (W - pad * 2) + 'px';
+    v.flow.style.columnWidth = ((spread ? W / 2 : W) - pad * 2) + 'px';   // two columns of W / 2 fill a screen
+    v.el.classList.toggle('spread', spread);
     // Chapter 1 starts with two empty pages reserved for the front matter (cover, then
     // book info); those are drawn on top of the empty pages so they can fill the screen.
     const front = ch === 0 && this.titlePageHTML;
@@ -101,13 +106,14 @@ const Reader = {
     v.hasEnd = !!last;
     const T = s => this.t2s ? toSimplified(s) : s;
     v.flow.innerHTML =
-      (front ? '<div class="cover-spacer"></div><div class="cover-spacer"></div>' : '') +
+      (front ? '<div class="cover-spacer"></div>'.repeat(spread ? 4 : 2) : '') +
       `<h2 class="ch-title">${T(c.title)}</h2>` +
       (this.chEst(ch) ? `<div class="ch-est">本章${this.estText(this.chEst(ch))}</div>` : '') +
       this.authorNote(ch, 'start', T(c.notes)) +
       `<div class="ch-body">${T(clean(c.html))}</div>` +
       this.authorNote(ch, 'end', T(c.endNotes)) +
-      (last ? '<div class="end-spacer"></div>' : '');
+      Comments.endHTML(ch, ch === this.book.chapters.length - 1) +      // the site's comments, folded (comments.js)
+      (last ? '<div class="end-spacer"></div>'.repeat(spread ? 2 : 1) : '');   // two: The End always gets a whole screen
     this.decorate(v, ch);                                   // highlights (annotations.js)
     v.pages = Math.max(1, Math.round((v.flow.scrollWidth + pad * 2) / W));
     v.ch = ch; v.layout = this.layoutId;
@@ -555,6 +561,8 @@ const Reader = {
       if (e.target.closest('.ip-start')) return this.next();      // "start the story" on the info page
       const an = e.target.closest('.an');
       if (an && (e.target.closest('.an-more') || an.classList.contains('folded'))) return this.toggleNote(an.dataset.key);
+      const cm = e.target.closest('.ch-cmts');
+      if (cm) return Comments.open(+cm.dataset.ch, +cm.dataset.ch === this.book.chapters.length - 1);
       if (e.target.closest('a')) return;
       if (this.el.reader.classList.contains('menu-open')) return this.closeMenu();
       const x = e.clientX / innerWidth, y = e.clientY - this.el.stack.getBoundingClientRect().top;

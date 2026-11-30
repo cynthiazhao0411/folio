@@ -9,6 +9,9 @@
 //   prefs    user data that is not about one book: { key, value } (e.g. key 'folders' = folders
 //            created before any book is in them). Synced and backed up like everything else.
 //   snapshots copies of the data taken right before a database upgrade or a restore (never synced)
+//   comments the site's comments on a work, one record per book (v1.5): { bookId, at, list: [{ id,
+//            ch (chapter index, or null), by, author (true: the work's author), date, html, parent }] }.
+//            Kept apart from the text and from your own records; replaced whole when the site's change.
 //   device   things that belong to this device only, e.g. the permission to read a downloads
 //            folder ({ key, value }). Never synced, never in a backup.
 //
@@ -36,7 +39,7 @@ const DB = {
   open() {
     if (this._db) return Promise.resolve(this._db);
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DEMO && !this.main ? 'folio-demo' : 'folio', 6);
+      const req = indexedDB.open(DEMO && !this.main ? 'folio-demo' : 'folio', 7);
       req.onupgradeneeded = e => {            // runs on first launch and when the version number goes up
         const db = req.result, tx = req.transaction, has = n => db.objectStoreNames.contains(n);
         const old = e.oldVersion;
@@ -52,6 +55,7 @@ const DB = {
         if (!has('snapshots')) db.createObjectStore('snapshots', { keyPath: 'id' });
         if (!has('prefs')) db.createObjectStore('prefs', { keyPath: 'key' });
         if (!has('device')) db.createObjectStore('device', { keyPath: 'key' });
+        if (!has('comments')) db.createObjectStore('comments', { keyPath: 'bookId' });   // v7 (v1.5)
         if (old > 0) DB.migrate(tx, old);
       };
       req.onsuccess = () => resolve(this._db = req.result);
@@ -90,9 +94,12 @@ const DB = {
       }
     };
   },
-  VERSION: 6,
+  VERSION: 7,
 
   // Small pieces of user data that are not about one book
+  // The site's comments on a book (see the store list at the top)
+  async getComments(bookId) { return this.run('comments', 'readonly', s => s.get(bookId)); },
+  async putComments(rec) { return this.run('comments', 'readwrite', s => s.put(rec)); },
   async getPref(key) { return (await this.run('prefs', 'readonly', s => s.get(key)))?.value; },
   setPref(key, value) { return this.run('prefs', 'readwrite', s => s.put({ key, value })); },
   async getDevice(key) { return (await this.run('device', 'readonly', s => s.get(key)))?.value; },
@@ -153,5 +160,6 @@ const DB = {
     await this.run('meta', 'readwrite', s => s.delete(id));
     await this.run('contents', 'readwrite', Object.assign(s => s.delete(id), { _id: id }));
     for (const n of await this.notesFor(id)) await this.delNote(n.id);
+    if (await this.getComments(id)) await this.run('comments', 'readwrite', s => s.delete(id));   // the site's comments go with the book
   },
 };

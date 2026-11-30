@@ -17,8 +17,8 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="icon" href="favicon.png">
 
-  <link rel="stylesheet" href="fonts/sans/sans.css?v=1.4.1">
-  <link rel="stylesheet" href="style.css?v=1.4.1">
+  <link rel="stylesheet" href="fonts/sans/sans.css?v=1.5.0">
+  <link rel="stylesheet" href="style.css?v=1.5.0">
 </head>
 <body>
 
@@ -81,13 +81,15 @@
         <button class="sheet-item" id="btn-tags">标签管理<small>新建、改名、合并、删除自己的标签</small></button>
         <button class="sheet-item" id="btn-trash">回收站<small id="trash-sub">删除的书在这里放 30 天，可以恢复</small></button>
         <button class="sheet-item" id="btn-sync">设备同步<small id="sync-sub">手机和电脑共用一个书架</small></button>
+        <button class="sheet-item" id="btn-auto">自动追更<small>连载有新章节，自动收进书架</small></button>
+        <button class="sheet-item" id="btn-rules">自动归档<small>新书按 CP、角色、标签自动放进文件夹、加标签</small></button>
         <button class="sheet-item" id="btn-backup">备份书架<small>所有书、进度、笔记、文件夹和设置，存成一个文件</small></button>
         <label class="sheet-item">恢复备份<small>选之前存的备份文件</small>
           <input type="file" id="restore-picker" accept=".zip,.json,application/zip,application/json" hidden>
         </label>
         <button class="sheet-item hidden" id="btn-undo-restore">撤销上次恢复<small>回到上次恢复备份之前的书架</small></button>
         <button class="sheet-item cancel" id="btn-more-close">取消</button>
-        <div class="app-version">Folio v1.4.1</div>
+        <div class="app-version">Folio v1.5.0</div>
       </div>
     </div>
     <div class="shelf-sub">
@@ -205,27 +207,29 @@
     <div id="note-panel" class="sheet-modal hidden"></div>
   </section>
 
-  <script src="ui.js?v=1.4.1"></script>
-  <script src="lib/t2s.js?v=1.4.1"></script>
-  <script src="db.js?v=1.4.1"></script>
-  <script src="importer.js?v=1.4.1"></script>
-  <script src="formats.js?v=1.4.1"></script>
-  <script src="links.js?v=1.4.1"></script>
-  <script src="reader.js?v=1.4.1"></script>
-  <script src="annotations.js?v=1.4.1"></script>
-  <script src="stats.js?v=1.4.1"></script>
-  <script src="cover.js?v=1.4.1"></script>
-  <script src="epub.js?v=1.4.1"></script>
-  <script src="backup.js?v=1.4.1"></script>
-  <script src="library.js?v=1.4.1"></script>
-  <script src="footprints.js?v=1.4.1"></script>
-  <script src="quotecard.js?v=1.4.1"></script>
-  <script src="repo.js?v=1.4.1"></script>
-  <script src="sync.js?v=1.4.1"></script>
-  <script src="cloud.js?v=1.4.1"></script>
-  <script src="migrate.js?v=1.4.1"></script>
-  <script src="push.js?v=1.4.1"></script>
-  <script src="app.js?v=1.4.1"></script>
-  <script src="desktop.js?v=1.4.1"></script>
+  <script src="ui.js?v=1.5.0"></script>
+  <script src="lib/t2s.js?v=1.5.0"></script>
+  <script src="db.js?v=1.5.0"></script>
+  <script src="importer.js?v=1.5.0"></script>
+  <script src="formats.js?v=1.5.0"></script>
+  <script src="links.js?v=1.5.0"></script>
+  <script src="reader.js?v=1.5.0"></script>
+  <script src="annotations.js?v=1.5.0"></script>
+  <script src="stats.js?v=1.5.0"></script>
+  <script src="cover.js?v=1.5.0"></script>
+  <script src="epub.js?v=1.5.0"></script>
+  <script src="backup.js?v=1.5.0"></script>
+  <script src="library.js?v=1.5.0"></script>
+  <script src="footprints.js?v=1.5.0"></script>
+  <script src="quotecard.js?v=1.5.0"></script>
+  <script src="auto.js?v=1.5.0"></script>
+  <script src="comments.js?v=1.5.0"></script>
+  <script src="repo.js?v=1.5.0"></script>
+  <script src="sync.js?v=1.5.0"></script>
+  <script src="cloud.js?v=1.5.0"></script>
+  <script src="migrate.js?v=1.5.0"></script>
+  <script src="push.js?v=1.5.0"></script>
+  <script src="app.js?v=1.5.0"></script>
+  <script src="desktop.js?v=1.5.0"></script>
 </body>
 </html>
