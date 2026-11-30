@@ -413,7 +413,11 @@ const Sync = {
       try {
         const c = await box.readComments(p), m = byWork.get(String(c.w));
         if (!m) continue;
-        await DB.putComments({ bookId: m.id, at: c.at || Date.now(), list: Array.isArray(c.list) ? c.list : [] });
+        // 新: a comment that was not there the last time (none on a book's first comments), until seen
+        const list = Array.isArray(c.list) ? c.list : [], old = await DB.getComments(m.id);
+        const had = new Set((old?.list || []).map(x => x.id)), still = new Set(list.map(x => x.id));
+        const fresh = old ? [...new Set([...(old.fresh || []).filter(id => still.has(id)), ...list.filter(x => !had.has(x.id)).map(x => x.id)])] : [];
+        await DB.putComments({ bookId: m.id, at: c.at || Date.now(), list, fresh });
         done.push(p);
       } catch (e) { console.warn('comments', p, e); }
     }

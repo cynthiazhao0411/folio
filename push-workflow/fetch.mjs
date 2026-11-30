@@ -241,17 +241,30 @@ export async function autoCheck(force) {
   if (!force && (!cfg.on || Date.now() - (state.last || 0) < cfg.every * 3600e3 - 20 * 60e3)) return null;
   const list = JSON.parse(await readText('inbox/library.json') || '[]').filter(b => b && !b.done && b.s && b.w);
   log(`自动追更: checking ${list.length} serials${force ? ' (asked for)' : ''}`);
-  const found = [], missed = [];
+  const found = [], missed = [], cm = { ...(state.cm || {}) };
+  let cmNew = 0;
   for (const b of list) {
-    let n = 0;
+    let n = 0, doc = null;
     for (let k = 0; k < 4 && !n; k++) {
-      try { n = chaptersOf((await getDoc(`${b.s}/works/${b.w}?view_adult=true`)).doc) || -1; }
+      try { doc = (await getDoc(`${b.s}/works/${b.w}?view_adult=true`)).doc; n = chaptersOf(doc) || -1; }
       catch (e) { if (!(e instanceof Miss) || !e.later) { n = -1; break; } await sleep(Math.min(MAX_PAUSE, BACKOFF * 2 ** k) * 1000); }
       await sleep(GAP);
     }
     if (n > b.c) found.push({ w: String(b.w), t: b.t || '', s: b.s, c: b.c, n });
     else if (!n) missed.push(String(b.w));
+    // No new chapter: once a day its comments are read again (a work that moved on gets them when it
+    // is collected), so new comments on earlier chapters show up too; finished works are not checked
+    else if (n > 0 && doc && Date.now() - (cm[b.w] || 0) > 22 * 3600e3) {
+      try {
+        const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+        const list = await fetchComments(b.s, String(b.w), authors);
+        await put(`inbox/cm-${b.w}.json`, JSON.stringify({ w: String(b.w), at: Date.now(), list }), 'inbox: comments ' + b.w);
+        cm[b.w] = Date.now(); cmNew++;
+      } catch (e) { log(`comments of ${b.w} not read this time: ${e.message}`); }
+      await sleep(GAP);
+    }
   }
+  for (const w of Object.keys(cm)) if (!list.some(b => String(b.w) === w)) delete cm[w];   // finished or gone
   const tasks = [];
   for (const site of new Set(found.map(f => f.s))) {
     const mine = found.filter(f => f.s === site), at = Date.now();
@@ -260,9 +273,9 @@ export async function autoCheck(force) {
     await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
     tasks.push(t.id);
   }
-  const out = { last: Date.now(), checked: list.length, found: found.map(({ w, t, c, n }) => ({ w, t, c, n })), missed };
+  const out = { last: Date.now(), checked: list.length, found: found.map(({ w, t, c, n }) => ({ w, t, c, n })), missed, cm };
   await put('fetch/auto-state.json', JSON.stringify(out), 'fetch: auto check');
-  log(`自动追更: ${found.length} with new chapters${missed.length ? `, ${missed.length} not reachable this time` : ''}`);
+  log(`自动追更: ${found.length} with new chapters${missed.length ? `, ${missed.length} not reachable this time` : ''}${cmNew ? `, comments read again for ${cmNew}` : ''}`);
   return out;
 }
 

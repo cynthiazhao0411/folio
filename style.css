@@ -1571,3 +1571,23 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
   content: ''; position: absolute; top: 9%; bottom: 9%; left: 50%; width: 1px; z-index: 2; pointer-events: none;
   background: linear-gradient(transparent, color-mix(in srgb, var(--fg) 14%, transparent) 20%, color-mix(in srgb, var(--fg) 14%, transparent) 80%, transparent);
 }
+
+/* ===== v1.5.2: kept comments, new comments ===== */
+.ch-cmts em { font-style: normal; font-size: .78em; color: #fff; background: var(--accent); border-radius: 1em; padding: .05em .55em; margin-left: .45em; }
+.cm-head .cm-new { font-style: normal; font-size: .72em; color: #fff; background: var(--accent); border-radius: 1em; padding: 0 .5em; }
+.cm-row.is-new { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 8px; }
+.cm-head small { margin-left: auto; }
+.cm-fav { flex: none; background: none; border: 0; padding: 0 .1em 0 .4em; font-size: 1.25em; line-height: 1; color: var(--muted); cursor: pointer; }
+.cm-fav.on { color: #d9a400; }
+/* the excerpts page: a small label says what each one is */
+.clip-top { justify-content: flex-start; align-items: center; }
+.clip-top .clip-name { flex: 1; min-width: 0; }
+.clip-kind { flex: none; font-style: normal; font-size: .92em; letter-spacing: .05em; border-radius: 4px; padding: .05em .45em; border: 1px solid currentColor; }
+.clip-kind.k-mark { color: #b08f1a; } .clip-kind.k-note { color: #5f8a4e; } .clip-kind.k-review { color: #a0522d; }
+.clip-kind.k-comment { color: #4a6fa5; }
+.clip-cmt { position: relative; background: rgba(74, 111, 165, .1); border-radius: 4px 14px 14px 14px; padding: .7em .9em; line-height: 1.7; font-size: .95em; display: -webkit-box; -webkit-line-clamp: 9; -webkit-box-orient: vertical; overflow: hidden; }
+.clip-cmt-by { display: flex; align-items: baseline; gap: .5em; font-size: .82em; margin-bottom: .25em; }
+.clip-cmt-by small { color: var(--muted); margin-left: auto; }
+.clip-cmt-by em { font-style: normal; font-size: .85em; color: var(--accent); border: 1px solid currentColor; border-radius: 1em; padding: 0 .45em; }
+.clip-foot > span { display: flex; gap: .5em; }
+.clip-unkeep { border: 0; background: none; color: var(--muted); font: inherit; padding: .2em .3em; }

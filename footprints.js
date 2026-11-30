@@ -154,7 +154,7 @@ const Clip = {
   q: '',                // search words
   flt: null,            // the shelf's filter (folders, tags, CP…), applied to the books
   book: '',             // only this book (tapped its name)
-  kind: 'all',          // all | mark | note | review
+  kind: 'all',          // all | mark | note | review | comment (kept comments, v1.5.2)
   items: [], metas: null,
 
   async render() {
@@ -163,16 +163,17 @@ const Clip = {
     const notes = (await DB.allNotes()).filter(n => n.type === 'mark' && metas.has(n.bookId));
     const items = this.items = notes.map(n => ({ kind: noteTexts(n).length ? 'note' : 'mark', at: n.updatedAt || n.createdAt || 0, n, m: metas.get(n.bookId) }));
     for (const m of metas.values()) for (const r of reviewsOf(m)) items.push({ kind: 'review', at: r.at, r, m });
-    for (const i of items) i.text = normText([bookName(i.m.title), ...(i.m.authors || []), i.n?.text, ...(i.n ? noteTexts(i.n).map(c => c.text) : []), i.r?.text].filter(Boolean).join('\n'));
+    for (const f of await DB.allCmFavs()) if (metas.has(f.bookId)) items.push({ kind: 'comment', at: f.at, f, m: metas.get(f.bookId) });
+    for (const i of items) i.text = normText([bookName(i.m.title), ...(i.m.authors || []), i.n?.text, ...(i.n ? noteTexts(i.n).map(c => c.text) : []), i.r?.text, i.f?.text, i.f?.by].filter(Boolean).join('\n'));
     if (!items.length) {
-      page.innerHTML = `<h1 class="page-title">摘录</h1>${emptyTab('clip', '还没有摘录', '在书里选中文字可以高亮、写批注；读完写的书评也会在这里。')}`;
+      page.innerHTML = `<h1 class="page-title">摘录</h1>${emptyTab('clip', '还没有摘录', '在书里选中文字可以高亮、写批注；读完写的书评、收藏的评论也会在这里。')}`;
       return;
     }
     if (this.book && !metas.has(this.book)) this.book = '';
     page.innerHTML = `<h1 class="page-title">摘录</h1>
       <div class="clip-wrap"><div class="clip-side">
         <div class="clip-find"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <input type="search" placeholder="搜书名、原文、批注、书评" value="${esc(this.q)}" enterkeyhint="search"><button class="clip-filter" aria-label="筛选"></button></div>
+          <input type="search" placeholder="搜书名、原文、批注、书评、评论" value="${esc(this.q)}" enterkeyhint="search"><button class="clip-filter" aria-label="筛选"></button></div>
         <div class="clip-kinds"></div><div class="clip-on"></div>
       </div><div class="clip-list"></div></div>`;
     const input = page.querySelector('.clip-find input');
@@ -190,11 +191,23 @@ const Clip = {
       const name = e.target.closest('.clip-name');
       if (name) { e.preventDefault(); e.stopPropagation(); this.book = name.dataset.id; this.draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
       const card = e.target.closest('.clip-card-btn');
-      if (card) { e.preventDefault(); e.stopPropagation(); const n = notes.find(x => x.id === card.dataset.note); if (n) QuoteCard.open(n, metas.get(n.bookId)); return; }
+      if (card) {
+        e.preventDefault(); e.stopPropagation();
+        const f = card.dataset.fav && this.items.find(i => i.f?.id === card.dataset.fav)?.f;
+        if (f) { QuoteCard.open({ text: f.text, ch: f.ch, createdAt: f.at, color: 'yellow' }, metas.get(f.bookId)); return; }
+        const n = notes.find(x => x.id === card.dataset.note); if (n) QuoteCard.open(n, metas.get(n.bookId)); return;
+      }
+      const unkeep = e.target.closest('.clip-unkeep');
+      if (unkeep) { e.preventDefault(); e.stopPropagation(); await DB.delCmFav(unkeep.dataset.fav); toast('已取消收藏'); this.render(); return; }
       const a = e.target.closest('.clip-item');
       if (!a) return;
       e.preventDefault();
       if (a.dataset.note) { await openBook(a.dataset.id); Reader.goTo(+a.dataset.ch, +a.dataset.off, a.dataset.note); }
+      else if (a.dataset.fav) {                                    // a kept comment: the end of its chapter
+        await openBook(a.dataset.id);
+        const R = Reader, last = (R.book?.chapters?.length || 1) - 1;
+        R.commit(R.show(R.views[R.top], Math.min(+a.dataset.ch || 0, last), 'last'));
+      }
       else Ratings.details(a.dataset.id);
     };
     this.draw();
@@ -208,7 +221,7 @@ const Clip = {
     const page = document.getElementById('page-clip');
     if (!page.querySelector('.clip-list')) return;
     const base = this.passing(), isKind = (i, k) => k === 'all' || i.kind === k || (k === 'mark' && i.kind === 'note');
-    const kinds = [['all', '全部'], ['mark', '高亮'], ['note', '批注'], ['review', '书评']];
+    const kinds = [['all', '全部'], ['mark', '高亮'], ['note', '批注'], ['review', '书评'], ['comment', '评论']];
     page.querySelector('.clip-kinds').innerHTML = kinds.map(([k, n]) => `<button data-k="${k}" class="${this.kind === k ? 'on' : ''}">${n} <small>${base.filter(i => isKind(i, k)).length}</small></button>`).join('');
     const nf = filterCount(this.flt);
     const fb = page.querySelector('.clip-filter');
@@ -228,7 +241,15 @@ const Clip = {
   },
   itemHTML(i) {
     const date = d => new Date(d).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
-    const head = `<div class="clip-top"><span class="clip-name" data-id="${esc(i.m.id)}">${esc(bookName(i.m.title))}</span><small>${date(i.at)}</small></div>`;
+    // each kind wears its own small label, so a highlight, a note, a review and a kept comment never look alike
+    const label = { mark: '高亮', note: '批注', review: '书评', comment: '评论' }[i.kind];
+    const head = `<div class="clip-top"><i class="clip-kind k-${i.kind}">${label}</i><span class="clip-name" data-id="${esc(i.m.id)}">${esc(bookName(i.m.title))}</span><small>${date(i.at)}</small></div>`;
+    if (i.kind === 'comment') {
+      const f = i.f;
+      return `<a href="#" class="clip-item comment" data-id="${esc(f.bookId)}" data-ch="${f.ch ?? 0}" data-fav="${esc(f.id)}">${head}
+      <div class="clip-cmt"><div class="clip-cmt-by"><b>${esc(f.by || '匿名')}</b>${f.author ? '<em>作者</em>' : ''}<small>${esc(f.date || '')}</small></div>${esc(f.text).replace(/\n/g, '<br>')}</div>
+      <div class="clip-foot"><small>第 ${(f.ch ?? 0) + 1} 章 · 评论</small><span><button class="clip-unkeep" data-fav="${esc(f.id)}">取消收藏</button><button class="clip-card-btn" data-fav="${esc(f.id)}">书摘卡片</button></span></div></a>`;
+    }
     if (i.kind === 'review') return `<a href="#" class="clip-item review" data-id="${esc(i.m.id)}">${head}
       <div class="clip-stars">${starsHTML(i.r.v)}</div><div class="clip-review">${esc(i.r.text)}</div></a>`;
     const n = i.n, texts = noteTexts(n);
