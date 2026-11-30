@@ -82,7 +82,10 @@ const Reader = {
     const W = this.W(), spread = this.spread();
     const pad = spread ? Math.round(Math.max(40, W * 0.045)) : Math.round(Math.max(24, W * 0.075));
     v.flow.style.setProperty('--pad', pad + 'px');
-    v.flow.style.columnWidth = ((spread ? W / 2 : W) - pad * 2) + 'px';   // two columns of W / 2 fill a screen
+    // two columns of W / 2 fill a screen. A window at a zoom or display scale can be a fraction of a
+    // pixel narrower than its rounded width says, and then two exact half-widths no longer fit and
+    // the browser makes one wide column: asking for 2 px less is safe, as the columns stretch to fill
+    v.flow.style.columnWidth = (spread ? W / 2 - pad * 2 - 2 : W - pad * 2) + 'px';
     v.el.classList.toggle('spread', spread);
     // Chapter 1 starts with two empty pages reserved for the front matter (cover, then
     // book info); those are drawn on top of the empty pages so they can fill the screen.

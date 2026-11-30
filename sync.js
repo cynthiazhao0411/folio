@@ -417,7 +417,12 @@ const Sync = {
         done.push(p);
       } catch (e) { console.warn('comments', p, e); }
     }
-    if (done.length) await Repo.commit('inbox: comments collected', { del: done });
+    // Like a work, a comments file leaves the inbox only once the comments are in the sync folder too,
+    // so the other device gets them by sync even if it takes in the inbox later; otherwise it stays
+    // and is taken again next time (taking it again only replaces the same comments)
+    if (!done.length) return;
+    try { if (!this.on || await this.savedToCloud()) await Repo.commit('inbox: comments collected', { del: done }); }
+    catch (e) { console.warn('comments: left in the inbox', e); }
   },
 
   // The bookmark compares this list with the site to find new chapters
