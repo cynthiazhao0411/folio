@@ -1591,3 +1591,4 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
 .clip-cmt-by em { font-style: normal; font-size: .85em; color: var(--accent); border: 1px solid currentColor; border-radius: 1em; padding: 0 .45em; }
 .clip-foot > span { display: flex; gap: .5em; }
 .clip-unkeep { border: 0; background: none; color: var(--muted); font: inherit; padding: .2em .3em; }
+.af-sheet .pk-row span small { display: block; font-size: .8em; margin-top: .2em; line-height: 1.5; }

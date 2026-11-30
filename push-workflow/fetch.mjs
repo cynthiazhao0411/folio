@@ -235,48 +235,113 @@ async function refresh(t) {
 // task (from: 'auto'), whose one notification says how many serials have new chapters and opens the
 // shelf. What was found is left in fetch/auto-state.json for Folio's 自动追更 panel.
 const chaptersOf = doc => +((doc.querySelector('dl.stats dd.chapters')?.textContent || '').match(/(\d+)/) || [])[1] || 0;
-export async function autoCheck(force) {
+export async function autoCheck(force, until = Infinity) {
+  // One round checks every unfinished serial; a round can run over several runs (its place is kept in
+  // fetch/auto-state.json), so a busy site never makes a run time out and lose the round, and the
+  // works sent from the bookmark are collected first (run() calls this once its tasks are done)
   const cfg = { on: true, every: 6, ...JSON.parse(await readText('fetch/auto.json') || '{}') };
   const state = JSON.parse(await readText('fetch/auto-state.json') || '{}');
-  if (!force && (!cfg.on || Date.now() - (state.last || 0) < cfg.every * 3600e3 - 20 * 60e3)) return null;
+  let round = state.round;
+  if (!round) {
+    if (!force && (!cfg.on || Date.now() - (state.last || 0) < cfg.every * 3600e3 - 20 * 60e3)) return null;
+    round = { at: Date.now(), done: [], found: [], missed: [], tries: {} };
+  }
   const list = JSON.parse(await readText('inbox/library.json') || '[]').filter(b => b && !b.done && b.s && b.w);
-  log(`自动追更: checking ${list.length} serials${force ? ' (asked for)' : ''}`);
-  const found = [], missed = [], cm = { ...(state.cm || {}) };
-  let cmNew = 0;
-  for (const b of list) {
+  const left = list.filter(b => !round.done.includes(String(b.w)));
+  log(`自动追更: ${round.done.length ? 'going on with' : 'checking'} ${list.length} serials (${left.length} left)${force ? ' (asked for)' : ''}`);
+  const cm = { ...(state.cm || {}) };
+  let cmNew = 0, since = 0, out = false;
+  const save = async () => put('fetch/auto-state.json', JSON.stringify({ ...state, round, cm }), 'fetch: auto check');
+  for (const b of left) {
+    if (Date.now() > until) { out = true; break; }                     // the run's time is nearly up: next run goes on
+    const w = String(b.w);
     let n = 0, doc = null;
-    for (let k = 0; k < 4 && !n; k++) {
-      try { doc = (await getDoc(`${b.s}/works/${b.w}?view_adult=true`)).doc; n = chaptersOf(doc) || -1; }
-      catch (e) { if (!(e instanceof Miss) || !e.later) { n = -1; break; } await sleep(Math.min(MAX_PAUSE, BACKOFF * 2 ** k) * 1000); }
+    for (let k = 0; k < 2 && !n; k++) {                                // a busy site: one more try, then the next run
+      try { doc = (await getDoc(`${b.s}/works/${w}?view_adult=true`)).doc; n = chaptersOf(doc) || -1; }
+      catch (e) { if (!(e instanceof Miss) || !e.later) { n = -1; break; } if (!k) await sleep(BACKOFF * 1000); }
       await sleep(GAP);
     }
-    if (n > b.c) found.push({ w: String(b.w), t: b.t || '', s: b.s, c: b.c, n });
-    else if (!n) missed.push(String(b.w));
+    if (!n) {
+      round.tries[w] = (round.tries[w] || 0) + 1;
+      log(`  ${w}: site busy (${round.tries[w]}/3)`);
+      if (round.tries[w] < 3) continue;                                // tried again in the next run
+      round.missed.push(w);
+    } else if (n > b.c) { round.found.push({ w, t: b.t || '', s: b.s, c: b.c, n }); log(`  ${w}: ${b.c} → ${n} chapters`); }
     // No new chapter: once a day its comments are read again (a work that moved on gets them when it
     // is collected), so new comments on earlier chapters show up too; finished works are not checked
-    else if (n > 0 && doc && Date.now() - (cm[b.w] || 0) > 22 * 3600e3) {
+    else if (n > 0 && doc && Date.now() - (cm[w] || 0) > 22 * 3600e3) {
       try {
         const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-        const list = await fetchComments(b.s, String(b.w), authors);
-        await put(`inbox/cm-${b.w}.json`, JSON.stringify({ w: String(b.w), at: Date.now(), list }), 'inbox: comments ' + b.w);
-        cm[b.w] = Date.now(); cmNew++;
-      } catch (e) { log(`comments of ${b.w} not read this time: ${e.message}`); }
+        const cl = await fetchComments(b.s, w, authors);
+        await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
+        cm[w] = Date.now(); cmNew++;
+        log(`  ${w}: no new chapter; ${cl.length} comments`);
+      } catch (e) { log(`  ${w}: no new chapter; comments not read this time (${e.message})`); }
       await sleep(GAP);
-    }
+    } else log(`  ${w}: no new chapter`);
+    round.done.push(w);
+    if (++since >= 5) { since = 0; try { await save(); } catch (e) { log('auto-state not saved:', e.message); } }
   }
-  for (const w of Object.keys(cm)) if (!list.some(b => String(b.w) === w)) delete cm[w];   // finished or gone
-  const tasks = [];
-  for (const site of new Set(found.map(f => f.s))) {
-    const mine = found.filter(f => f.s === site), at = Date.now();
+  // What was found so far is collected now (one task per site), even while the round goes on
+  for (const site of new Set(round.found.map(f => f.s))) {
+    const mine = round.found.filter(f => f.s === site), at = Date.now();
     const t = { id: 'auto' + at + '-' + Math.random().toString(36).slice(2, 6), at, site, from: 'auto', auto: true,
       ids: mine.map(f => f.w), gains: Object.fromEntries(mine.map(f => [f.w, f.n - f.c])) };
     await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
-    tasks.push(t.id);
   }
-  const out = { last: Date.now(), checked: list.length, found: found.map(({ w, t, c, n }) => ({ w, t, c, n })), missed, cm };
-  await put('fetch/auto-state.json', JSON.stringify(out), 'fetch: auto check');
-  log(`自动追更: ${found.length} with new chapters${missed.length ? `, ${missed.length} not reachable this time` : ''}${cmNew ? `, comments read again for ${cmNew}` : ''}`);
-  return out;
+  const found = round.found.map(({ w, t, c, n }) => ({ w, t, c, n }));
+  round.found = [];
+  for (const w of Object.keys(cm)) if (!list.some(b => String(b.w) === w)) delete cm[w];   // finished or gone
+  let res;
+  if (out) {
+    res = { ...state, round, cm, found: [...(state.round ? state.found || [] : []), ...found] };
+    log(`自动追更: ${round.done.length} of ${list.length} checked, the rest in the next run`);
+  } else {
+    res = { last: Date.now(), checked: list.length, found: [...(state.round ? state.found || [] : []), ...found], missed: round.missed, cm };
+    log(`自动追更: done, ${res.found.length} with new chapters${round.missed.length ? `, ${round.missed.length} not reachable` : ''}${cmNew ? `, comments read again for ${cmNew}` : ''}`);
+  }
+  await put('fetch/auto-state.json', JSON.stringify(res), 'fetch: auto check');
+  return res;
+}
+
+// ---------- 补收评论: the comments of every work on the shelf, once (asked for in Folio) ----------
+// Folio leaves fetch/comments-all.json ({ asked }); every run, after its tasks and 自动追更, reads the
+// comments of a few more works, slowly, keeping its place in that file ({ done, tries, finished })
+export async function backfill(until = Infinity) {
+  const job = JSON.parse(await readText('fetch/comments-all.json') || 'null');
+  if (!job || job.finished) return null;
+  job.done ||= []; job.tries ||= {}; job.missed ||= [];
+  const shelf = JSON.parse(await readText('inbox/library.json') || '[]').filter(b => b && b.s && b.w);
+  const left = shelf.filter(b => !job.done.includes(String(b.w)) && !job.missed.includes(String(b.w)));
+  log(`补收评论: ${job.done.length} of ${shelf.length} done, ${left.length} left`);
+  let since = 0, out = false;
+  const save = () => put('fetch/comments-all.json', JSON.stringify(job), 'fetch: comments of the shelf');
+  for (const b of left) {
+    if (Date.now() > until) { out = true; break; }
+    const w = String(b.w);
+    try {
+      const doc = (await getDoc(`${b.s}/works/${w}?view_adult=true`)).doc;
+      await sleep(GAP);
+      const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+      const cl = await fetchComments(b.s, w, authors);
+      await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
+      job.done.push(w);
+      log(`  ${w}: ${cl.length} comments`);
+    } catch (e) {
+      job.tries[w] = (job.tries[w] || 0) + 1;
+      log(`  ${w}: not this time (${e.message}, ${job.tries[w]}/5)`);
+      if (!(e instanceof Miss && e.later) || job.tries[w] >= 5) job.missed.push(w);   // gone, or needs signing in
+      else await sleep(BACKOFF * 1000);
+    }
+    await sleep(GAP);
+    if (++since >= 5) { since = 0; try { await save(); } catch (e) { log('comments-all not saved:', e.message); } }
+  }
+  if (!out && !shelf.some(b => !job.done.includes(String(b.w)) && !job.missed.includes(String(b.w)))) {
+    job.finished = Date.now();
+    log(`补收评论: finished, ${job.done.length} works${job.missed.length ? `, ${job.missed.length} could not be read` : ''}`);
+  }
+  await save();
+  return job;
 }
 
 // ---------- one batch is finished: arrived.json and the notification (as the bookmark does) ----------
@@ -340,7 +405,7 @@ export async function run() {
     if (t) { await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id); log(`task ${t.id}: ${t.ids.length} works`); }
     else log('No work addresses found in WORKS (all from one site): nothing added.');
   }
-  try { await autoCheck(env.CHECK === 'true' || env.CHECK === '1'); } catch (e) { log('自动追更 check failed:', e.message); }
+  let checked = false, roundLeft = false;
   const shelf = new Set(JSON.parse(await readText('inbox/library.json') || '[]').map(b => String(b.w)));
   let fetched = 0, tasks = [], readAt = 0;
   for (;;) {
@@ -364,7 +429,20 @@ export async function run() {
     }
     for (const t of open) if (t.ids.every(w => t.works[w].state !== 'waiting')) await finishTask(t, shelf);
     const todo = open.flatMap(t => t.ids.filter(w => t.works[w].state === 'waiting').map(w => ({ t, w, s: t.works[w] })));
-    if (!todo.length) { log(`Nothing left to collect (${fetched} fetched in this run).`); return 'done'; }
+    if (!todo.length) {
+      log(`Nothing left to collect (${fetched} fetched in this run).`);
+      // Then 自动追更, with the time left; serials it finds are collected in this run too
+      if (!checked) {
+        checked = true;
+        try { roundLeft = !!(await autoCheck(env.CHECK === 'true' || env.CHECK === '1', started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)))?.round; } catch (e) { log('自动追更 check failed:', e.message); }
+        readAt = 0; continue;                                          // serials it found: collected in this run too
+      }
+      if (roundLeft) return relay(0, '自动追更 goes on');
+      let job = null;
+      try { job = await backfill(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('补收评论 failed:', e.message); }
+      if (job && !job.finished) return relay(0, '补收评论 goes on');
+      return 'done';
+    }
     // The work whose turn comes first; wait for it unless the run's time is up
     todo.sort((a, b) => a.s.next - b.s.next || a.t.at - b.t.at);
     const { t, w } = todo[0];
@@ -407,8 +485,8 @@ export async function run() {
   }
 }
 // Time is up with works still waiting: start the next run (a schedule catches anything missed)
-async function relay(n) {
-  log(`Run time is up with ${n} works still waiting: starting the next run.`);
+async function relay(n, why) {
+  log(why ? `${why}: starting the next run.` : `Run time is up with ${n} works still waiting: starting the next run.`);
   if (env.NO_RELAY) return 'relay';
   try { await api('POST', '/dispatches', { event_type: 'folio-fetch', client_payload: { relay: true, at: Date.now() } }); }
   catch (e) { log('could not start the next run (the schedule will):', e.message); }

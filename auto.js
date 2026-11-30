@@ -20,8 +20,12 @@ const AutoFollow = {
     let cfg = { on: true, every: 6 }, state = {};
     try { cfg = { ...cfg, ...JSON.parse(await Repo.file('fetch/auto.json') || '{}') }; } catch {}
     try { state = JSON.parse(await Repo.file('fetch/auto-state.json') || '{}'); } catch {}
+    let job = null;
+    try { job = JSON.parse(await Repo.file('fetch/comments-all.json') || 'null'); } catch {}
     const when = t => t ? new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-    const last = state.last
+    const last = state.round
+      ? `正在检查：已查 ${state.round.done?.length || 0} 篇，网站忙时分几次查完（先收你点书签送来的书）`
+      : state.last
       ? `上次检查 ${when(state.last)} · ${state.checked || 0} 篇连载 · ${state.found?.length ? `${state.found.length} 篇有新章节` : '没有更新'}${state.missed?.length ? ` · ${state.missed.length} 篇这次没连上` : ''}`
       : '还没有检查过';
     const s = quickSheet(`
@@ -30,7 +34,8 @@ const AutoFollow = {
       <div class="af-label">多久检查一次</div>
       <div class="af-every">${[3, 6, 12, 24].map(h => `<button data-h="${h}" class="${cfg.every === h ? 'on' : ''}">${h} 小时</button>`).join('')}</div>
       <div class="af-last">${esc(last)}${state.found?.length ? `<small>${state.found.slice(0, 5).map(f => esc(bookName(f.t || '')) + ` +${f.n - f.c} 章`).join('、')}</small>` : ''}</div>
-      <div class="pk-list"><button class="pk-row strong" data-a="now"><span>立即检查</span></button></div>
+      <div class="pk-list"><button class="pk-row strong" data-a="now"><span>立即检查</span></button>
+        <button class="pk-row" data-a="cm"><span>补收评论<small>${esc(job && !job.finished ? `进行中：已收 ${job.done?.length || 0} 本，网站忙时慢慢收` : job?.finished ? `上次 ${when(job.finished)} 收完 ${job.done?.length || 0} 本${job.missed?.length ? `，${job.missed.length} 本读不到` : ''}` : '把书架上每本书的评论收一遍（完结的也收），后台慢慢做')}</small></span></button></div>
       <p class="af-note">由私有仓库的后台收书（folio-fetch.yml）检查，它每两小时运行一次，所以实际时间可能晚一点。有新章节会按章合并，阅读进度、批注和评分都不动，收好后发一条通知。</p>`, 'af-sheet');
     const save = async () => {
       const text = JSON.stringify({ on: cfg.on, every: cfg.every });
@@ -46,6 +51,15 @@ const AutoFollow = {
           await Repo.api('/dispatches', { method: 'POST', body: JSON.stringify({ event_type: 'folio-fetch', client_payload: { check: true, at: Date.now() } }) });
           s.close(); toast('已开始检查，有更新会收进来并通知你');
         } catch (e2) { toast('没能开始检查：' + e2.message); }
+      }
+      if (e.target.closest('[data-a=cm]')) {
+        if (job && !job.finished) { toast('补收评论已经在进行了'); return; }
+        try {
+          const text = JSON.stringify({ asked: Date.now() });
+          await Repo.commit('fetch: comments of the shelf', { put: new Map([['fetch/comments-all.json', { s: await Repo.gitSha(new TextEncoder().encode(text)), text }]]) });
+          await Repo.api('/dispatches', { method: 'POST', body: JSON.stringify({ event_type: 'folio-fetch', client_payload: { at: Date.now() } }) });
+          s.close(); toast('已开始补收评论，后台会慢慢收完；打开 Folio 时自动放进各本书');
+        } catch (e2) { toast('没能开始：' + e2.message); }
       }
     };
   },
