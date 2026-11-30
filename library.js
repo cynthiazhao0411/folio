@@ -1346,9 +1346,10 @@ const Library = {
   // the current choice leaves; it applies the filter. 存为我的筛选 keeps the combination.
   flt: null,
   _savedFilters: [],
-  openFilter() {
-    let f = JSON.parse(JSON.stringify(this.flt || {}));
-    const books = this.books;
+  // `o` (摘录 uses the same panel): { initial, books, count(f), label(n), apply(f) }
+  openFilter(o = {}) {
+    let f = JSON.parse(JSON.stringify((o.apply ? o.initial : this.flt) || {}));
+    const books = o.books || this.books;
     const tally = k => {
       const m = new Map();
       for (const b of books) for (const v of bookValues(b, k)) m.set(v, (m.get(v) || 0) + 1);
@@ -1363,7 +1364,7 @@ const Library = {
     const s = quickSheet(`<div class="pk-title">筛选<small class="fl-n"></small></div><div class="sheet-scroll fl-body"></div>
       <div class="fl-foot"><button class="fl-clear">清除</button><button class="fl-save">存为我的筛选</button><button class="fl-go"></button></div>`, 'fl-sheet');
     const body = s.card.querySelector('.fl-body');
-    const count = () => { const under = f.folder ? this.under(f.folder) : null; return books.filter(b => passFilter(b, f, under)).length; };
+    const count = () => { if (o.count) return o.count(f); const under = f.folder ? this.under(f.folder) : null; return books.filter(b => passFilter(b, f, under)).length; };
     const chip = (k, v, label, n) => `<button class="fl-chip${(f[k] || []).includes(v) ? ' on' : ''}" data-k="${k}" data-v="${esc(v)}">${esc(label)}${n !== undefined ? `<small>${n}</small>` : ''}</button>`;
     const draw = () => {
       const open = new Set([...body.querySelectorAll('.fl-more.open')].map(x => x.dataset.k));
@@ -1382,7 +1383,7 @@ const Library = {
             ...this.treeRows().map(({ f: x, depth }) => `<button class="fl-chip${f.folder === x.id ? ' on' : ''}" data-folder="${esc(x.id)}">${'· '.repeat(depth)}${esc(x.name)}</button>`)].join('')}</div></div>`;
       const n = count(), k = filterCount(f);
       s.card.querySelector('.fl-n').textContent = k ? `${k} 项条件` : '';
-      s.card.querySelector('.fl-go').textContent = k ? `显示 ${n} 本` : '显示全部';
+      s.card.querySelector('.fl-go').textContent = k ? (o.label ? o.label(n) : `显示 ${n} 本`) : '显示全部';
       s.card.querySelector('.fl-save').disabled = !k;
     };
     draw();
@@ -1412,6 +1413,7 @@ const Library = {
         await DB.setPref('savedFilters', this._savedFilters);
         toast(`已保存「${name}」`);
       }
+      else if (t.classList.contains('fl-go') && o.apply) { await s.close(); return o.apply(filterCount(f) ? f : null); }
       else if (t.classList.contains('fl-go')) {
         this.flt = filterCount(f) ? f : null;
         await s.close();

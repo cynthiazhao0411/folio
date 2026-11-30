@@ -12,8 +12,9 @@
 //   墨夜 ink        deep ink ground, cream text, a thin gold frame
 //   书页 page       a page of the book itself, the quote in its highlight colour
 //   封面 jacket     the book's own cover colour across the top with its title
-// Three sizes: square (1080 × 1080), portrait (1080 × 1440), long (as tall — for 竖排 as wide — as the
-// text needs). Your own 落款 (prefs 'cardSign') and, if you like, a small "Folio" (prefs 'cardMark').
+// Three sizes: 方形 1:1 (1080 × 1080), 竖版 3:4 (1080 × 1440), 长图 9:16 (1080 × 1920, a phone screen;
+// taller — for 竖排 wider — when the text needs it). A small "Folio" if you like (prefs 'cardMark').
+// It opens as a page of its own (preview above, choices below; side by side on a wide window).
 // Drawn on a canvas in the page; nothing leaves the device until you share it.
 
 const QC_STYLES = [
@@ -36,53 +37,64 @@ const QC_SERIF = '"Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC",
 const QuoteCard = {
   size: 'tall',
   async open(n, m) {
-    const sign = await DB.getPref('cardSign') || '', mark = (await DB.getPref('cardMark')) !== false;
+    document.querySelector('.qc-page')?.remove();
+    const mark = (await DB.getPref('cardMark')) !== false;
     let style = await DB.getPref('cardStyle') || 'minimal';
     if (!QC_STYLES.some(s => s[0] === style)) style = 'minimal';
-    const s = quickSheet(`
-      <div class="pk-title">书摘卡片</div>
-      <div class="qc-preview"><img alt="书摘卡片预览"></div>
-      <div class="qc-styles">${QC_STYLES.map(([k, l, bg]) => `<button data-style="${k}" class="${style === k ? 'on' : ''}"><img alt="" width="50" height="66" style="background:${bg};width:50px;height:66px"><span>${l}</span></button>`).join('')}</div>
-      <div class="qc-sizes">${[['square', '方形'], ['tall', '竖版'], ['long', '长图']].map(([k, l]) => `<button data-size="${k}" class="${this.size === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <label class="qc-sign"><span>落款</span><input maxlength="24" placeholder="你的名字，可以不写" value="${esc(sign)}"></label>
-      <label class="qc-mark"><input type="checkbox"${mark ? ' checked' : ''}><span>角落里附上小小的「Folio」</span></label>
-      <div class="pk-list"><button class="pk-row strong" data-a="share"><span>分享图片</span></button></div>`, 'qc-sheet');
-    const img = s.card.querySelector('.qc-preview img'), signIn = s.card.querySelector('.qc-sign input'), markIn = s.card.querySelector('.qc-mark input');
+    const root = document.createElement('div');
+    root.className = 'qc-page';
+    root.innerHTML = `
+      <header class="qc-top"><button class="qc-back" aria-label="返回">‹</button><b>书摘卡片</b><span></span></header>
+      <div class="qc-body">
+        <div class="qc-stage"><img alt="书摘卡片预览"></div>
+        <div class="qc-panel">
+          <div class="qc-label">样式</div>
+          <div class="qc-styles">${QC_STYLES.map(([k, l, bg]) => `<button data-style="${k}" class="${style === k ? 'on' : ''}"><img alt="" width="50" height="66" style="background:${bg};width:50px;height:66px"><span>${l}</span></button>`).join('')}</div>
+          <div class="qc-label">尺寸</div>
+          <div class="qc-sizes">${[['square', '方形', '1:1'], ['tall', '竖版', '3:4'], ['long', '长图', '9:16']].map(([k, l, r]) => `<button data-size="${k}" class="${this.size === k ? 'on' : ''}">${l}<small>${r}</small></button>`).join('')}</div>
+          <label class="qc-mark"><input type="checkbox"${mark ? ' checked' : ''}><span>角落里附上小小的「Folio」</span></label>
+          <button class="qc-share">分享图片</button>
+        </div>
+      </div>`;
+    document.body.appendChild(root);
+    root.animate([{ transform: 'translateY(40px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.32,.72,0,1)' });
+    const close = async () => { await root.animate([{ opacity: 1 }, { transform: 'translateY(30px)', opacity: 0 }], { duration: 200, fill: 'forwards' }).finished; root.remove(); };
+    root.querySelector('.qc-back').onclick = close;
+    const img = root.querySelector('.qc-stage img'), markIn = root.querySelector('.qc-mark input');
     let canvas = null, turn = 0;
     const draw = async () => {
-      const t = ++turn, c = await this.draw(n, m, this.size, signIn.value.trim(), markIn.checked, style);
+      const t = ++turn, c = await this.draw(n, m, this.size, '', markIn.checked, style);
       if (t !== turn) return;
       canvas = c; img.src = c.toDataURL('image/png');
+      root.querySelector('.qc-stage').classList.toggle('scroll', c.height / c.width > 1.9);
     };
     await draw();
-    // small pictures of each design with this quote, one after another so the sheet stays responsive
+    // small pictures of each design with this quote, one after another so the page stays responsive
     (async () => {
       for (const [k] of QC_STYLES) {
-        const c = await this.draw(n, m, 'tall', signIn.value.trim(), false, k), t = document.createElement('canvas');
+        const c = await this.draw(n, m, 'tall', '', false, k), t = document.createElement('canvas');
         t.width = 108; t.height = 144; t.getContext('2d').drawImage(c, 0, 0, 108, 144);
-        const im = s.card.querySelector(`[data-style="${k}"] img`);
+        const im = root.querySelector(`[data-style="${k}"] img`);
         if (im) im.src = t.toDataURL('image/jpeg', .85);
         await new Promise(r => setTimeout(r, 0));
       }
     })();
-    s.card.querySelector('.qc-styles').onclick = e => {
+    root.querySelector('.qc-styles').onclick = e => {
       const b = e.target.closest('[data-style]');
       if (!b) return;
       style = b.dataset.style; DB.setPref('cardStyle', style);
-      s.card.querySelectorAll('[data-style]').forEach(x => x.classList.toggle('on', x === b));
+      root.querySelectorAll('[data-style]').forEach(x => x.classList.toggle('on', x === b));
       draw();
     };
-    s.card.querySelector('.qc-sizes').onclick = e => {
+    root.querySelector('.qc-sizes').onclick = e => {
       const b = e.target.closest('[data-size]');
       if (!b) return;
       this.size = b.dataset.size;
-      s.card.querySelectorAll('[data-size]').forEach(x => x.classList.toggle('on', x === b));
+      root.querySelectorAll('[data-size]').forEach(x => x.classList.toggle('on', x === b));
       draw();
     };
-    let t;
-    signIn.oninput = () => { clearTimeout(t); t = setTimeout(() => { DB.setPref('cardSign', signIn.value.trim()); draw(); }, 250); };
     markIn.onchange = () => { DB.setPref('cardMark', markIn.checked); draw(); };
-    s.card.querySelector('[data-a=share]').onclick = async () => {
+    root.querySelector('.qc-share').onclick = async () => {
       const blob = await new Promise(r => canvas.toBlob(r, 'image/png'));
       const file = new File([blob], `${bookName(m.title).replace(/[\\/:*?"<>|]/g, '_').slice(0, 30)}-书摘.png`, { type: 'image/png' });
       try {
@@ -115,7 +127,7 @@ const QuoteCard = {
     const W = 1080, pad = 140, lh = 1.6, head = 250, foot = 300;
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2 - 40, this.H0(I.size) ? area(this.H0(I.size)) : 0, 64, 32, lh, QC_SANS, '600');
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot);
     this.canvas(c, x, W, H, '#fafaf7');
     x.fillStyle = '#9b978f'; x.font = `500 26px ${QC_SANS}`; x.textAlign = 'left'; x.textBaseline = 'middle';
     x.fillText('摘 录', pad, 150);
@@ -137,7 +149,7 @@ const QuoteCard = {
     const W = 1080, pad = 120, inner = 70, lh = 1.65;
     const area = H => H - 260 - 320;
     const q = this.fit(x, I.quote, W - pad * 2 - inner * 2, this.H0(I.size) ? area(this.H0(I.size)) - 120 : 0, 54, 28, lh, QC_SANS, '600');
-    const H = this.H0(I.size) || Math.max(1080, q.h + 260 + 320 + 120);
+    const H = this.H0(I.size) || Math.max(1920, q.h + 260 + 320 + 120);
     c.width = W; c.height = H;
     const band = 120;
     for (let y = 0, k = 0; y < H; y += band, k++) { x.fillStyle = k % 2 ? '#2f7d3b' : '#36894360'.slice(0, 7); x.fillRect(0, y, W, band); }
@@ -176,7 +188,7 @@ const QuoteCard = {
     const W = 1080, pad = 110, inner = 60, lh = 1.6;
     const area = H => H - 230 - 300;
     const q = this.fit(x, I.quote, W - pad * 2 - inner * 2, this.H0(I.size) ? area(this.H0(I.size)) - 140 : 0, 54, 28, lh, QC_SANS, '700');
-    const H = this.H0(I.size) || Math.max(1080, q.h + 230 + 300 + 140);
+    const H = this.H0(I.size) || Math.max(1920, q.h + 230 + 300 + 140);
     this.canvas(c, x, W, H, '#ffd23f');
     // halftone: dots growing towards the lower right
     x.fillStyle = '#ff8a1f';
@@ -215,7 +227,7 @@ const QuoteCard = {
     const W = 1080, pad = 140, lh = 1.8, head = 270, foot = 300;
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2, this.H0(I.size) ? area(this.H0(I.size)) : 0, 56, 30, lh, QC_SANS, '600');
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot);
     c.width = W; c.height = H;
     const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#6e0b10'); g.addColorStop(.55, '#9c121a'); g.addColorStop(1, '#5a080c');
     x.fillStyle = g; x.fillRect(0, 0, W, H); this.grain(x, W, H, 0.05);
@@ -244,7 +256,7 @@ const QuoteCard = {
     const W = 1080, pad = 130, lh = 1.7, head = 300, foot = 300;
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2 - 60, this.H0(I.size) ? area(this.H0(I.size)) - 100 : 0, 54, 28, lh, QC_SANS, '700');
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot + 100);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot + 100);
     c.width = W; c.height = H;
     x.fillStyle = '#1d3b8f'; x.fillRect(0, 0, W, H);
     const cut = H * .62;
@@ -281,7 +293,7 @@ const QuoteCard = {
     const W = 1080, pad = 150, lh = 1.8, head = 260, foot = 300;
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2, this.H0(I.size) ? area(this.H0(I.size)) : 0, 54, 28, lh, QC_SANS, '600');
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot);
     c.width = W; c.height = H;
     const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#081233'); g.addColorStop(1, '#1c0716');
     x.fillStyle = g; x.fillRect(0, 0, W, H);
@@ -335,7 +347,7 @@ const QuoteCard = {
     const W = 1080, pad = 130, lh = 1.75;
     const area = H => H - 270 - 330;
     const q = this.fit(x, I.quote, W - pad * 2 - 40, this.H0(I.size) ? area(this.H0(I.size)) : 0, 52, 28, lh, QC_SANS, '500');
-    const H = this.H0(I.size) || Math.max(1080, q.h + 270 + 330);
+    const H = this.H0(I.size) || Math.max(1920, q.h + 270 + 330);
     c.width = W; c.height = H;
     const g = x.createRadialGradient(W * .7, H * .25, 50, W / 2, H / 2, H); g.addColorStop(0, '#13233d'); g.addColorStop(1, '#070c16');
     x.fillStyle = g; x.fillRect(0, 0, W, H);
@@ -377,7 +389,7 @@ const QuoteCard = {
       const maxCols = Math.floor((W - left - right) / L.step);
       if (L.cols > maxCols) { chars.length = maxCols * L.per - 1; chars.push('…'); L = lay(L.fs, H - top - bottom); }
     } else {                                                  // long: as wide as the text needs, the text never smaller
-      H = 1440; L = lay(54, H - top - bottom);
+      H = 1920; L = lay(54, H - top - bottom);
       W = Math.max(1080, Math.ceil(left + right + L.cols * L.step));
     }
     this.canvas(c, x, W, H, '#f4f2ed');
@@ -419,7 +431,7 @@ const QuoteCard = {
     const W = 1080, pad = 140, lh = 1.85, head = 260, foot = 300;
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2, this.H0(I.size) ? area(this.H0(I.size)) : 0, 60, 30, lh, QC_SERIF);
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot);
     c.width = W; c.height = H;
     const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#1b1a1f'); g.addColorStop(1, '#2a2530');
     x.fillStyle = g; x.fillRect(0, 0, W, H); this.grain(x, W, H, 0.06, '#fff');
@@ -444,7 +456,7 @@ const QuoteCard = {
     const band = { yellow: 'rgba(250,206,40,.38)', green: 'rgba(110,190,110,.32)', blue: 'rgba(110,160,230,.30)', pink: 'rgba(235,120,160,.30)' }[I.color] || 'rgba(250,206,40,.38)';
     const area = H => H - head - foot;
     const q = this.fit(x, I.quote, W - pad * 2, this.H0(I.size) ? area(this.H0(I.size)) : 0, 52, 28, lh, QC_SERIF);
-    const H = this.H0(I.size) || Math.max(1080, q.h + head + foot);
+    const H = this.H0(I.size) || Math.max(1920, q.h + head + foot);
     this.canvas(c, x, W, H, '#fbf8f2'); this.grain(x, W, H, 0.02);
     // the inner margin's shadow, as on a real page
     const sh = x.createLinearGradient(0, 0, 80, 0); sh.addColorStop(0, 'rgba(0,0,0,.09)'); sh.addColorStop(1, 'rgba(0,0,0,0)');
@@ -475,7 +487,7 @@ const QuoteCard = {
     const W = 1080, pad = 130, lh = 1.85, head = I.size === 'square' ? 330 : 420, foot = 220;
     const area = H => H - head - 110 - foot;
     const q = this.fit(x, I.quote, W - pad * 2, this.H0(I.size) ? area(this.H0(I.size)) : 0, 58, 28, lh, QC_SERIF);
-    const H = this.H0(I.size) || Math.max(1080, head + 110 + q.h + foot);
+    const H = this.H0(I.size) || Math.max(1920, head + 110 + q.h + foot);
     this.canvas(c, x, W, H, '#f6f1e7'); this.grain(x, W, H, 0.025);
     x.fillStyle = I.cover; x.fillRect(0, 0, W, head);
     const g = x.createLinearGradient(0, 0, 0, head); g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(1, 'rgba(0,0,0,.2)');
@@ -528,7 +540,7 @@ const QuoteCard = {
     q.lines.forEach((l, i) => x.fillText(l, left, top + i * q.fs * q.lh + q.fs * q.lh / 2));
   },
   mark(x, px, py, color, align) {
-    x.save(); x.fillStyle = color; x.font = 'italic 24px Georgia, "Times New Roman", serif'; x.textAlign = align; x.textBaseline = 'middle';
+    x.save(); x.fillStyle = color; x.font = `italic 500 24px "Folio Latin", ${QC_SANS}`; x.textAlign = align; x.textBaseline = 'middle';   // the book text's own font, only italic
     x.fillText('Folio', px, py); x.restore();
   },
   wrap(x, text, width) {

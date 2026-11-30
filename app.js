@@ -75,6 +75,20 @@ let current = null, saveTimer = null;
 // The shelf stays rendered underneath the reader, so its scroll position survives.
 let animating = false;
 // atCover: open on the book's first page, the cover (a newly collected book from a notification)
+// The book's cover on the page now showing (書架 card or 足迹 row), only if it is really on screen:
+// a cover on a hidden page measures 0 × 0 at the top left, and a book flying from there looks broken
+function shownCover(el) {
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < innerHeight ? el : null;
+}
+function coverOnPage(id) {
+  const sel = page === 'shelf' ? `.card[data-id="${CSS.escape(id)}"] .cover` : page === 'foot' ? `#page-foot .fp-book[data-id="${CSS.escape(id)}"] .cover` : '';
+  const el = sel && document.querySelector(sel);
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return r.width > 4 && r.height > 4 ? el : null;
+}
 // `at`: open at this place ({ ch, frac, pct }) instead of where the book was left (足迹: that day's place)
 async function openBook(id, fromCover, atCover, at) {
   if (animating) return;
@@ -99,7 +113,7 @@ async function openBook(id, fromCover, atCover, at) {
     Session.begin(meta);
     const run = currentRun(meta);                          // the read-through this opening belongs to
     if (!run.start) { run.start = Session.cur.start; DB.putMeta(meta); }
-    const cover = fromCover || document.querySelector(`.card[data-id="${CSS.escape(id)}"] .cover`);
+    const cover = shownCover(fromCover) || coverOnPage(id);   // the book flies from its cover, or the reader fades in
     if (cover) await BookAnim.open(cover, reader);
     else await BookAnim.fadeIn(reader);
   } catch (err) {
@@ -128,12 +142,12 @@ async function closeBook() {
     await Session.end(current);
     current = null;
     await renderShelf();                                       // refresh progress on the cards
-    if (page === 'foot') Foot.render(); else if (page === 'clip') Clip.render();   // the day's reading, new notes
-    const card = id && document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-    if (card) {
-      const r = card.getBoundingClientRect();
-      if (r.top < 60 || r.bottom > innerHeight - 20) card.scrollIntoView({ block: 'center' });
-      await BookAnim.close(card.querySelector('.cover'), reader);
+    if (page === 'foot') await Foot.render(); else if (page === 'clip') await Clip.render();   // the day's reading, new notes
+    const cover = id && coverOnPage(id);                       // back into its cover on the page that is showing
+    if (cover) {
+      const r = cover.getBoundingClientRect();
+      if (r.top < 60 || r.bottom > innerHeight - 20) cover.scrollIntoView({ block: 'center' });
+      await BookAnim.close(cover, reader);
     } else {
       await BookAnim.fadeOut(reader);
     }

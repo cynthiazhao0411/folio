@@ -1,40 +1,61 @@
 // footprints.js — the 足迹 and 摘录 pages (bottom navigation).
 //
 // 足迹: a reading calendar. Every day a book was open is marked; tapping a day lists the works read
-// that day, and tapping one opens it where you were at the end of that day. Days come from the
-// reading sessions (one record per opening: start, end, from / to positions); a session that runs
-// past midnight counts on every day it touches. Before v1.2 only the minutes per day were kept
-// (the daily store): those days are marked too, and their books open where you are now. Below the
-// calendar, 那年今日: what you read on this date in earlier years (only when there is something).
-// No reading time, streaks or word counts are shown here, on purpose.
+// that day — which chapters (第 3–5 章), about how many characters (约 1.2 万字) and 读完 when it was
+// finished that day — and tapping one opens it where you were at the end of that day. The day's
+// heading sums it up (3 本 · 约 4 万字). Days come from the reading sessions (one record per opening:
+// start, end, from / to positions); a session that runs past midnight counts on every day it
+// touches, its characters shared out by the time on each day. Before v1.2 only the minutes per day
+// were kept (the daily store): those days are marked too, without details, and their books open
+// where you are now. Below, 那年今日: this date in earlier years (only when there is something).
+// No reading time, streaks or page counts (pages change with the font size).
 //
-// 摘录: every highlight, note and review in one list, newest first; all books or one book, and all
-// kinds or one kind. Tapping a highlight opens the book on it; a review opens the book's card.
+// 摘录: every highlight, note and review, newest first. Found the way books are found on the shelf:
+// a search box (book, author, the quoted words, notes, reviews; 简繁 and full / half width alike),
+// the shelf's own filter panel (folders, tags, CP, characters, length, rating…), and the kind
+// (高亮 / 批注 / 书评). Tapping a book's name shows only that book. Tapping a highlight opens the book
+// on it, a review the book's ratings. On a wide window the search and filters sit in a column on
+// the left and the excerpts in columns on the right.
 
 const ymdOf = ts => new Date(ts).toLocaleDateString('sv');            // "2026-11-29", local time
 const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+const fmtChars = n => n >= 10000 ? `约 ${(n / 10000).toFixed(n >= 100000 ? 0 : 1)} 万字` : n >= 100 ? `约 ${Math.round(n / 100) * 100} 字` : '';
 
 const Foot = {
   month: null,          // first day of the month on screen
   day: null,            // "YYYY-MM-DD" chosen
-  data: null,           // { days: Map(day → Map(bookId → { at, to })), metas: Map }
+  data: null,           // { days: Map(day → Map(bookId → entry)), metas: Map }
 
-  // Reading days, from sessions and the old per-day minutes
+  // Reading days, from sessions and the old per-day minutes.
+  // entry: { at (last time that day), to (place reached), chFrom, chTo, chars, done, old }
   async load() {
     const metas = new Map((await DB.allMeta()).filter(m => !m.trashedAt).map(m => [m.id, m]));
     const days = new Map();
-    const note = (day, bookId, at, to) => {
-      if (!metas.has(bookId)) return;
+    const entry = (day, bookId) => {
       const d = days.get(day) || days.set(day, new Map()).get(day);
-      const prev = d.get(bookId);
-      if (!prev || at >= prev.at) d.set(bookId, { at, to: to || prev?.to || null });
+      return d.get(bookId) || d.set(bookId, { at: 0, to: null, chFrom: Infinity, chTo: -1, chars: 0, done: false, old: false }).get(bookId);
     };
-    for (const r of await DB.allDaily()) if (r.ms > 0) note(r.date, r.bookId, 0, null);
+    for (const r of await DB.allDaily()) if (r.ms > 0 && metas.has(r.bookId)) entry(r.date, r.bookId).old = true;
     for (const s of await DB.allSessions()) {
-      if (!s.start || !s.bookId) continue;
-      const end = Math.max(s.end || s.start, s.start);
-      // every day the session touches; the position reached is where it ended
-      for (let d = new Date(s.start); d.setHours(0, 0, 0, 0) <= end; d.setDate(d.getDate() + 1)) note(ymdOf(d), s.bookId, end, s.to);
+      const m = metas.get(s.bookId);
+      if (!s.start || !m) continue;
+      const end = Math.max(s.end || s.start, s.start), span = Math.max(1, end - s.start);
+      // characters read: how far the place moved, over the whole book (never less than nothing)
+      const moved = Math.max(0, ((s.to?.pct ?? 0) - (s.from?.pct ?? 0)) / 100) * (m.words || 0);
+      for (let d = new Date(s.start); d.setHours(0, 0, 0, 0) <= end; d.setDate(d.getDate() + 1)) {
+        const next = new Date(d); next.setDate(next.getDate() + 1);
+        const share = (Math.min(end, next) - Math.max(s.start, d)) / span;      // the part of the session on this day
+        const e = entry(ymdOf(d), s.bookId);
+        e.chars += moved * (span === 1 ? 1 : share);
+        if (s.from) e.chFrom = Math.min(e.chFrom, s.from.ch);
+        if (s.to) { e.chTo = Math.max(e.chTo, s.to.ch); e.chFrom = Math.min(e.chFrom, s.to.ch); }
+        if (end >= e.at) { e.at = end; e.to = s.to || e.to; }
+      }
+    }
+    // finished that day: a read-through ending on it
+    for (const m of metas.values()) for (const t of [...(m.finished || []), ...(m.readThroughs || []).map(r => r.end)].filter(Boolean)) {
+      const d = days.get(ymdOf(t))?.get(m.id);
+      if (d) d.done = true;
     }
     this.data = { days, metas };
   },
@@ -44,15 +65,14 @@ const Foot = {
     await this.load();
     const today = ymdOf(Date.now());
     if (!this.month) { const t = new Date(); this.month = new Date(t.getFullYear(), t.getMonth(), 1); }
-    if (!this.day) this.day = this.data.days.has(today) ? today : [...this.data.days.keys()].sort().pop() || today;
+    if (!this.day || !this.data.days.has(this.day)) this.day = this.data.days.has(today) ? today : [...this.data.days.keys()].sort().pop() || today;
     if (!this.data.days.size) {
       page.innerHTML = `<h1 class="page-title">足迹</h1>${emptyTab('cal', '还没有阅读足迹', '读过的书会按日期记在这里，点一下回到那天读到的地方。')}`;
       return;
     }
     page.innerHTML = `<h1 class="page-title">足迹</h1>
-      <div class="cal">${this.monthHTML()}</div>
-      <div class="cal-day"></div>
-      <div class="cal-past"></div>`;
+      <div class="fp-wrap"><div class="fp-side"><div class="cal">${this.monthHTML()}</div></div>
+      <div class="fp-main"><div class="cal-day"></div><div class="cal-past"></div></div></div>`;
     this.drawDay();
     this.drawPast();
     page.querySelector('.cal').onclick = e => {
@@ -88,25 +108,36 @@ const Foot = {
       <div class="cal-grid">${WEEK.map(w => `<span class="cal-wd">${w}</span>`).join('')}${cells.join('')}</div>`;
   },
 
-  bookRow(m, to) {
-    const where = to ? `读到第 ${to.ch + 1} 章${to.pct != null ? ` · 全书 ${Math.round(to.pct)}%` : ''}` : (m.authors || []).join('、');
-    return `<a href="#" class="fp-book" data-id="${esc(m.id)}"${to ? ` data-to='${esc(JSON.stringify(to))}'` : ''}>
-      ${jacket(m, 'fp-cover')}<div class="fp-info"><div class="fp-title">${esc(bookName(m.title))}</div><div class="fp-sub">${esc(where)}</div></div></a>`;
+  // "读了第 3–5 章 · 约 1.2 万字" (and 读完)
+  bookRow(m, e) {
+    const parts = [];
+    if (e.chTo >= 0) parts.push(e.chFrom < e.chTo ? `读了第 ${e.chFrom + 1}–${e.chTo + 1} 章` : `读了第 ${e.chTo + 1} 章`);
+    if (fmtChars(e.chars)) parts.push(fmtChars(e.chars));
+    const sub = parts.join(' · ') || (e.old ? '这天读过（早期记录没有细节）' : (m.authors || []).join('、'));
+    return `<a href="#" class="fp-book" data-id="${esc(m.id)}"${e.to ? ` data-to='${esc(JSON.stringify(e.to))}'` : ''}>
+      ${jacket(m, 'fp-cover')}<div class="fp-info"><div class="fp-title">${esc(bookName(m.title))}${e.done ? '<em class="fp-done">读完</em>' : ''}</div><div class="fp-sub">${esc(sub)}</div></div></a>`;
   },
   booksOf(day) {
     return [...(this.data.days.get(day) || new Map()).entries()].sort((a, b) => b[1].at - a[1].at)
-      .map(([id, v]) => this.bookRow(this.data.metas.get(id), v.to)).join('');
+      .map(([id, e]) => this.bookRow(this.data.metas.get(id), e)).join('');
+  },
+  // "3 本 · 约 4 万字"
+  summary(day) {
+    const d = this.data.days.get(day);
+    if (!d) return '';
+    const chars = [...d.values()].reduce((n, e) => n + e.chars, 0);
+    return [`${d.size} 本`, fmtChars(chars)].filter(Boolean).join(' · ');
   },
   drawDay() {
     const box = document.querySelector('#page-foot .cal-day'), [y, m, d] = this.day.split('-').map(Number);
     const list = this.booksOf(this.day);
-    box.innerHTML = `<h2 class="fp-h">${m} 月 ${d} 日${this.day === ymdOf(Date.now()) ? ' · 今天' : y !== new Date().getFullYear() ? ` · ${y}` : ''}</h2>${list || '<p class="fp-none">这一天没有读书。</p>'}`;
+    box.innerHTML = `<h2 class="fp-h">${m} 月 ${d} 日${this.day === ymdOf(Date.now()) ? ' · 今天' : y !== new Date().getFullYear() ? ` · ${y}` : ''}<small>${this.summary(this.day)}</small></h2>${list || '<p class="fp-none">这一天没有读书。</p>'}`;
   },
   // 那年今日: this date in earlier years
   drawPast() {
     const box = document.querySelector('#page-foot .cal-past'), now = new Date(), md = ymdOf(now).slice(4);
     const years = [...this.data.days.keys()].filter(k => k.slice(4) === md && +k.slice(0, 4) < now.getFullYear()).sort().reverse();
-    box.innerHTML = years.length ? `<h2 class="fp-h">那年今日</h2>` + years.map(k => `<div class="fp-year">${now.getFullYear() - +k.slice(0, 4)} 年前 · ${k.slice(0, 4)}</div>${this.booksOf(k)}`).join('') : '';
+    box.innerHTML = years.length ? `<h2 class="fp-h">那年今日</h2>` + years.map(k => `<div class="fp-year">${now.getFullYear() - +k.slice(0, 4)} 年前 · ${k.slice(0, 4)}<small>${this.summary(k)}</small></div>${this.booksOf(k)}`).join('') : '';
   },
 };
 
@@ -120,49 +151,84 @@ function emptyTab(icon, title, sub) {
 
 // ================= 摘录 =================
 const Clip = {
-  book: '',             // '' = all books
+  q: '',                // search words
+  flt: null,            // the shelf's filter (folders, tags, CP…), applied to the books
+  book: '',             // only this book (tapped its name)
   kind: 'all',          // all | mark | note | review
+  items: [], metas: null,
+
   async render() {
     const page = document.getElementById('page-clip');
-    const metas = new Map((await DB.allMeta()).filter(m => !m.trashedAt).map(m => [m.id, m]));
+    const metas = this.metas = new Map((await DB.allMeta()).filter(m => !m.trashedAt).map(m => [m.id, m]));
     const notes = (await DB.allNotes()).filter(n => n.type === 'mark' && metas.has(n.bookId));
-    const items = notes.map(n => ({ kind: noteTexts(n).length ? 'note' : 'mark', at: n.updatedAt || n.createdAt || 0, n, m: metas.get(n.bookId) }));
+    const items = this.items = notes.map(n => ({ kind: noteTexts(n).length ? 'note' : 'mark', at: n.updatedAt || n.createdAt || 0, n, m: metas.get(n.bookId) }));
     for (const m of metas.values()) for (const r of reviewsOf(m)) items.push({ kind: 'review', at: r.at, r, m });
+    for (const i of items) i.text = normText([bookName(i.m.title), ...(i.m.authors || []), i.n?.text, ...(i.n ? noteTexts(i.n).map(c => c.text) : []), i.r?.text].filter(Boolean).join('\n'));
     if (!items.length) {
       page.innerHTML = `<h1 class="page-title">摘录</h1>${emptyTab('clip', '还没有摘录', '在书里选中文字可以高亮、写批注；读完写的书评也会在这里。')}`;
       return;
     }
     if (this.book && !metas.has(this.book)) this.book = '';
-    const counts = k => items.filter(i => (!this.book || i.m.id === this.book) && (k === 'all' || i.kind === k || (k === 'mark' && i.kind === 'note'))).length;
-    const shown = items.filter(i => (!this.book || i.m.id === this.book) && (this.kind === 'all' || i.kind === this.kind || (this.kind === 'mark' && i.kind === 'note')))
-      .sort((a, b) => b.at - a.at);
-    const kinds = [['all', '全部'], ['mark', '高亮'], ['note', '批注'], ['review', '书评']];
     page.innerHTML = `<h1 class="page-title">摘录</h1>
-      <div class="clip-bar">
-        <button class="clip-book">${this.book ? esc(bookName(metas.get(this.book).title)) : '全部书'} ▾</button>
-        <div class="clip-kinds">${kinds.map(([k, n]) => `<button data-k="${k}" class="${this.kind === k ? 'on' : ''}">${n} <small>${counts(k)}</small></button>`).join('')}</div>
-      </div>
-      <div class="clip-list">${shown.map(i => this.itemHTML(i)).join('') || '<p class="fp-none">这里还没有。</p>'}</div>`;
-    page.querySelector('.clip-kinds').onclick = e => { const b = e.target.closest('[data-k]'); if (b) { this.kind = b.dataset.k; this.render(); } };
-    page.querySelector('.clip-book').onclick = () => {
-      const have = [...new Set(items.map(i => i.m.id))].map(id => metas.get(id)).sort((a, b) => bookName(a.title).localeCompare(bookName(b.title), 'zh'));
-      const s = quickSheet(`<div class="pk-title">按书查看</div><div class="pk-list clip-pick">
-        <button class="pk-row${this.book ? '' : ' strong'}" data-b=""><span>全部书</span><small>${items.length}</small></button>
-        ${have.map(m => `<button class="pk-row${this.book === m.id ? ' strong' : ''}" data-b="${esc(m.id)}"><span>${esc(bookName(m.title))}</span><small>${items.filter(i => i.m.id === m.id).length}</small></button>`).join('')}</div>`);
-      s.card.onclick = e => { const b = e.target.closest('[data-b]'); if (!b) return; this.book = b.dataset.b; s.close(); this.render(); };
+      <div class="clip-wrap"><div class="clip-side">
+        <div class="clip-find"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <input type="search" placeholder="搜书名、原文、批注、书评" value="${esc(this.q)}" enterkeyhint="search"><button class="clip-filter" aria-label="筛选"></button></div>
+        <div class="clip-kinds"></div><div class="clip-on"></div>
+      </div><div class="clip-list"></div></div>`;
+    const input = page.querySelector('.clip-find input');
+    let t;
+    input.oninput = () => { clearTimeout(t); t = setTimeout(() => { this.q = input.value; this.draw(); }, 160); };
+    page.querySelector('.clip-filter').onclick = () => this.openFilter();
+    page.querySelector('.clip-kinds').onclick = e => { const b = e.target.closest('[data-k]'); if (b) { this.kind = b.dataset.k; this.draw(); } };
+    page.querySelector('.clip-on').onclick = e => {
+      const x = e.target.closest('[data-off]');
+      if (!x) return;
+      if (x.dataset.off === 'book') this.book = ''; else if (x.dataset.off === 'flt') this.flt = null;
+      this.draw();
     };
     page.querySelector('.clip-list').onclick = async e => {
+      const name = e.target.closest('.clip-name');
+      if (name) { e.preventDefault(); e.stopPropagation(); this.book = name.dataset.id; this.draw(); scrollTo({ top: 0, behavior: 'smooth' }); return; }
+      const card = e.target.closest('.clip-card-btn');
+      if (card) { e.preventDefault(); e.stopPropagation(); const n = notes.find(x => x.id === card.dataset.note); if (n) QuoteCard.open(n, metas.get(n.bookId)); return; }
       const a = e.target.closest('.clip-item');
-      if (!a || e.target.closest('.clip-card-btn')) return;
+      if (!a) return;
       e.preventDefault();
       if (a.dataset.note) { await openBook(a.dataset.id); Reader.goTo(+a.dataset.ch, +a.dataset.off, a.dataset.note); }
       else Ratings.details(a.dataset.id);
     };
-    page.querySelectorAll('.clip-card-btn').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); const n = notes.find(x => x.id === b.dataset.note); if (n) QuoteCard.open(n, metas.get(n.bookId)); });
+    this.draw();
+  },
+  // The excerpts that pass the book filters (filter panel, one book, search), before the kind
+  passing(f = this.flt) {
+    const under = f?.folder ? Library.under(f.folder) : null, k = normText(this.q.trim());
+    return this.items.filter(i => (!f || passFilter(i.m, f, under)) && (!this.book || i.m.id === this.book) && (!k || i.text.includes(k)));
+  },
+  draw() {
+    const page = document.getElementById('page-clip');
+    if (!page.querySelector('.clip-list')) return;
+    const base = this.passing(), isKind = (i, k) => k === 'all' || i.kind === k || (k === 'mark' && i.kind === 'note');
+    const kinds = [['all', '全部'], ['mark', '高亮'], ['note', '批注'], ['review', '书评']];
+    page.querySelector('.clip-kinds').innerHTML = kinds.map(([k, n]) => `<button data-k="${k}" class="${this.kind === k ? 'on' : ''}">${n} <small>${base.filter(i => isKind(i, k)).length}</small></button>`).join('');
+    const nf = filterCount(this.flt);
+    const fb = page.querySelector('.clip-filter');
+    fb.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${nf ? `<b>${nf}</b>` : ''}`;
+    fb.classList.toggle('on', !!nf);
+    page.querySelector('.clip-on').innerHTML = [
+      this.book && `<button data-off="book">只看《${esc(bookName(this.metas.get(this.book).title))}》 ×</button>`,
+      nf && `<button data-off="flt">筛选 ${nf} 项 ×</button>`,
+    ].filter(Boolean).join('');
+    const shown = base.filter(i => isKind(i, this.kind)).sort((a, b) => b.at - a.at);
+    page.querySelector('.clip-list').innerHTML = shown.slice(0, 400).map(i => this.itemHTML(i)).join('')
+      || `<p class="fp-none">${this.q || nf || this.book ? '没有找到。' : '这里还没有。'}</p>`;
+  },
+  openFilter() {
+    const books = [...new Map(this.items.map(i => [i.m.id, i.m])).values()];
+    Library.openFilter({ initial: this.flt, books, count: f => this.passing(f).length, label: n => `显示 ${n} 条`, apply: f => { this.flt = f; this.draw(); } });
   },
   itemHTML(i) {
     const date = d => new Date(d).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
-    const head = `<div class="clip-top"><span>${esc(bookName(i.m.title))}</span><small>${date(i.at)}</small></div>`;
+    const head = `<div class="clip-top"><span class="clip-name" data-id="${esc(i.m.id)}">${esc(bookName(i.m.title))}</span><small>${date(i.at)}</small></div>`;
     if (i.kind === 'review') return `<a href="#" class="clip-item review" data-id="${esc(i.m.id)}">${head}
       <div class="clip-stars">${starsHTML(i.r.v)}</div><div class="clip-review">${esc(i.r.text)}</div></a>`;
     const n = i.n, texts = noteTexts(n);
