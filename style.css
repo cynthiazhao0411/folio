@@ -245,8 +245,8 @@ body.theme-night .curl-shadow { background: linear-gradient(to right, rgba(0,0,0
    scroll: the wheel, the touchpad and the window's scroll bar all belong to the sheet */
 .sheet-card { overflow-y: auto; overscroll-behavior: contain; }
 #more-sheet .sheet-card { max-height: calc(100% - env(safe-area-inset-top) - 24px); }
-html:has(.sheet-modal.fixed:not(.hidden)) { overflow: hidden; }
-@media (pointer: fine) { html { scrollbar-gutter: stable; } }   /* the shelf does not shift when its scroll bar goes away */
+html:has(#reader:not(.hidden)) { overflow: hidden; }   /* reading: the shelf's scroll bar does not show over the page */
+html:has(.sheet-modal.fixed:not(.hidden)) { overflow: hidden; padding-right: var(--sbw, 0px); }   /* --sbw: the scroll bar's width (ui.js), so the shelf does not shift */
 .sheet-scroll { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; min-height: 0; flex: 1; }
 .sheet-card.tall { --sheet-gap: calc(env(safe-area-inset-top) + 46px); height: calc(100% - var(--sheet-gap)); max-height: none; padding-left: 0; padding-right: 0; }
 /* the contents sheet: tall enough that only the chapter name above it still shows; its search box
@@ -1523,6 +1523,20 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
 .ch-cmts b { font-weight: 500; color: var(--fg); }
 .ch-cmts i { font-style: normal; font-size: 1.3em; line-height: 1; }
 .cm-list { max-height: 62vh; overflow-y: auto; margin: 0 -.2em; padding: 0 .2em .6em; }
+.cm-sheet .sheet-grip { width: 44px; height: 5px; cursor: grab; touch-action: none; position: relative; flex: none; }
+.cm-sheet .sheet-grip::before { content: ''; position: absolute; inset: -14px -60px; }   /* a bigger target than the line */
+.cm-sheet .pk-title { touch-action: none; flex: none; }
+.cm-bar { display: none; }
+/* full screen: a plain page with ‹ 返回 at the top left */
+.sheet-modal.cm-full .cm-sheet { height: 100%; max-height: none; border-radius: 0; overflow: hidden; padding-top: env(safe-area-inset-top); }
+.sheet-modal.cm-full .cm-sheet .sheet-grip { display: none; }
+.sheet-modal.cm-full .cm-bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; flex: none; padding: .55em 0 .2em; }
+.cm-bar b { font-weight: 600; letter-spacing: .12em; font-family: var(--font); }
+.cm-back { justify-self: start; background: none; border: 0; padding: .3em .2em; font: inherit; font-size: 1em; color: var(--accent); cursor: pointer; }
+.sheet-modal.cm-full .cm-sheet .pk-title { font-size: 0; padding: 0 0 .7em; }        /* the bar carries the name; keep the chapter line */
+.sheet-modal.cm-full .cm-sheet .pk-title small { font-size: 13px; }
+.sheet-modal.cm-full .cm-list { max-height: none; flex: 1; min-height: 0; }
+@media (min-width: 760px) { .sheet-modal.cm-full .cm-list { width: min(720px, 100%); margin: 0 auto; } }
 .cm-row { padding: .75em 0 .75em calc(var(--d) * 1.1em); border-top: 1px solid var(--line); }
 .cm-row[style*="--d:0"] { border-top-color: var(--line); }
 .cm-row:not([style*="--d:0"]) { border-top-style: dashed; }

@@ -61,6 +61,16 @@ const bookCP = raw => parseBookTitle(raw).cp;
 // ================= Bottom sheets =================
 // Markup: <div class="sheet-modal hidden"><div class="sheet-card">…</div></div>
 // Tap the backdrop or drag the card down to dismiss.
+// The width of the page's scroll bar (0 on phones and while a sheet has it hidden): while a sheet is
+// open the page does not scroll, and the same width as padding keeps the shelf from moving sideways
+{
+  const html = document.documentElement;
+  const measure = () => { if (!document.querySelector('.sheet-modal.fixed:not(.hidden)')) html.style.setProperty('--sbw', Math.max(0, innerWidth - html.clientWidth) + 'px'); };
+  addEventListener('resize', measure);
+  const start = () => { measure(); new ResizeObserver(measure).observe(document.body); };
+  if (document.body) start(); else addEventListener('DOMContentLoaded', start);
+}
+
 const Sheet = {
   open(modal) {
     const card = modal.querySelector('.sheet-card');

@@ -35,9 +35,43 @@ const Comments = {
         <div class="cm-text">${esc(c.text || '').replace(/\n/g, '<br>')}</div>
       </div>${(kids.get(c.id) || []).map(k => row(k, depth + 1)).join('')}`;
     const title = Reader.book?.chapters?.[ch]?.title || `第 ${ch + 1} 章`;
+    const head = last && list.some(c => c.ch == null || c.ch !== ch) ? '评论' : '本章评论';
+    // the list is a .sheet-scroll, so a swipe inside it scrolls it and only pulls the sheet down
+    // when it is already at its top (scrolling back up from the end no longer closes the sheet)
     const s = quickSheet(`
-      <div class="pk-title">${last && list.some(c => c.ch == null || c.ch !== ch) ? '评论' : '本章评论'}<small>${esc(title)} · ${list.length} 条</small></div>
-      <div class="cm-list">${tops.map(c => row(c, 0)).join('')}</div>`, 'cm-sheet');
+      <div class="cm-bar"><button class="cm-back" aria-label="返回">‹ 返回</button><b>${head}</b><span></span></div>
+      <div class="pk-title">${head}<small>${esc(title)} · ${list.length} 条</small></div>
+      <div class="cm-list sheet-scroll">${tops.map(c => row(c, 0)).join('')}</div>`, 'cm-sheet');
+    this.grow(s);
     return s;
+  },
+  // Pull the grip (or the title) up, or tap the grip: the comments fill the screen, with ‹ 返回 at the
+  // top left. 返回 closes them; the reader underneath never moved, so it is still at the chapter's end.
+  grow(s) {
+    const card = s.card, modal = s.root;
+    const full = () => {
+      if (modal.classList.contains('cm-full')) return;
+      const h = card.getBoundingClientRect().height;
+      card.style.transform = '';
+      modal.classList.add('cm-full');
+      card.animate([{ height: h + 'px' }, { height: card.getBoundingClientRect().height + 'px' }], { duration: 320, easing: EASE_SHEET });
+    };
+    card.querySelector('.cm-back').onclick = () => s.close();
+    const grip = card.querySelector('.sheet-grip'), title = card.querySelector('.pk-title');
+    for (const el of [grip, title]) {
+      let y0 = null, moved = false;
+      const reset = () => { y0 = null; card.style.transform = ''; };
+      el.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; try { el.setPointerCapture(e.pointerId); } catch {} });
+      el.addEventListener('pointermove', e => {
+        if (y0 === null || modal.classList.contains('cm-full')) return;
+        const up = y0 - e.clientY;
+        if (up <= 0) return;                                   // down: the sheet's own drag (close)
+        moved = moved || up > 6;
+        card.style.transform = `translateY(${-Math.min(up, 60) / 3}px)`;   // gives a little as it is pulled
+        if (up > 50) { reset(); full(); }
+      });
+      el.addEventListener('pointerup', () => { if (y0 !== null && !moved && el === grip) full(); reset(); });
+      el.addEventListener('pointercancel', reset);
+    }
   },
 };
