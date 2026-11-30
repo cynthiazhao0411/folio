@@ -240,6 +240,13 @@ body.theme-night .curl-shadow { background: linear-gradient(to right, rgba(0,0,0
   line-height: 1.75; font-size: .95em; will-change: transform;
   box-shadow: 0 -10px 40px -10px rgba(0,0,0,.25);
 }
+/* A sheet taller than the window scrolls inside itself (the last items and the version line stay
+   reachable on a short computer window), and while a sheet is open the shelf behind it does not
+   scroll: the wheel, the touchpad and the window's scroll bar all belong to the sheet */
+.sheet-card { overflow-y: auto; overscroll-behavior: contain; }
+#more-sheet .sheet-card { max-height: calc(100% - env(safe-area-inset-top) - 24px); }
+html:has(.sheet-modal.fixed:not(.hidden)) { overflow: hidden; }
+@media (pointer: fine) { html { scrollbar-gutter: stable; } }   /* the shelf does not shift when its scroll bar goes away */
 .sheet-scroll { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; min-height: 0; flex: 1; }
 .sheet-card.tall { --sheet-gap: calc(env(safe-area-inset-top) + 46px); height: calc(100% - var(--sheet-gap)); max-height: none; padding-left: 0; padding-right: 0; }
 /* the contents sheet: tall enough that only the chapter name above it still shows; its search box
