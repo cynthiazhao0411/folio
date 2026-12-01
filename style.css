@@ -1608,4 +1608,6 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .ar-x { border: 0; background: none; color: var(--muted); font-size: 1.3em; line-height: 1; padding: 0 .2em; cursor: pointer; }
 .ar-more { align-self: flex-start; border: 1px dashed var(--line); background: none; color: var(--accent); border-radius: 999px; padding: .35em .9em; font: inherit; font-size: .9em; margin: .2em 0 .4em; cursor: pointer; }
 .ar-rule .ar-btns { display: flex; gap: .3em; flex: none; }
-@media (max-width: 420px) { .ar-cond { grid-template-columns: auto auto 1fr auto; } .ar-cond > span:nth-of-type(2) { display: none; } }
+@media (max-width: 420px) { .ar-cond { grid-template-columns: auto auto 1fr auto; } .ar-cond .ar-has { display: none; } }
+
+.ar-join { border: 1px solid var(--line); background: none; border-radius: 999px; padding: .15em .6em; color: var(--accent); font: inherit; font-size: .9em; cursor: pointer; }

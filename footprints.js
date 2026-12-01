@@ -173,7 +173,7 @@ const Clip = {
     page.innerHTML = `<h1 class="page-title">摘录</h1>
       <div class="clip-wrap"><div class="clip-side">
         <div class="clip-find"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <input type="search" placeholder="搜书名、原文、批注、书评、评论" value="${esc(this.q)}" enterkeyhint="search"><button class="clip-filter" aria-label="筛选"></button></div>
+          <input type="search" placeholder="搜索摘录" value="${esc(this.q)}" enterkeyhint="search"><button class="clip-filter" aria-label="筛选"></button></div>
         <div class="clip-kinds"></div><div class="clip-on"></div>
       </div><div class="clip-list"></div></div>`;
     const input = page.querySelector('.clip-find input');

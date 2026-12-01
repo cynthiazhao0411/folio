@@ -596,7 +596,7 @@ const Sync = {
           <li>Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token。Repository access 选 <b>Only select repositories</b>，只勾这个仓库；Permissions 里只把 <b>Contents</b> 设为 <b>Read and write</b>（Metadata 只读会自动加上）。</li>
           <li>把仓库名和令牌填在下面。两台设备填同一个仓库，可以用同一个令牌。</li>
         </ol>
-        <input class="alert-input" data-f="repo" placeholder="用户名/仓库名，比如 cynthiazhao0411/folio-data" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(this.st.repo || '')}">
+        <input class="alert-input" data-f="repo" placeholder="用户名/仓库名" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(this.st.repo || '')}">
         <input class="alert-input" data-f="token" type="password" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false">
         <p class="sync-note">令牌只保存在这台设备上，也会写进你复制的收书书签里，不要发给别人。</p>
         </div>

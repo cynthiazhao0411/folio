@@ -67,7 +67,7 @@ const AutoFollow = {
 
 const AutoRules = {
   FIELDS: { cp: 'CP', ch: '角色', tag: '标签', author: '作者' },
-  HINT: { cp: '例如 甲/乙（写一部分也行）', ch: '一个角色名：标签里有、或正文里提到都算', tag: '一个标签', author: '作者名' },
+  HINT: { cp: '如 甲/乙', ch: '如 Peter，彼得', tag: '标签名', author: '作者名' },
   valuesOf(m, field) { return field === 'author' ? (m.authors || []) : bookValues(m, field); },
   norm: v => String(v || '').trim().toLowerCase(),
   // A rule has one or more conditions, all of which a book must meet (like the shelf's 筛选);
@@ -76,13 +76,15 @@ const AutoRules = {
   async rules() { const r = await DB.getPref('autoRules'); return Array.isArray(r) ? r.filter(x => x && x.id && this.conds(x).length) : []; },
   // A condition: the book's CP, characters, tags or authors contain the words (either way round, case
   // ignored); a character also counts when the book's text names them
+  // One condition can name a few alternatives (Peter，彼得，蜘蛛侠): any one of them is enough
+  alts: v => String(v || '').split(/[，,、;；]+/).map(x => x.trim().toLowerCase()).filter(Boolean),
   async meets(m, c, text) {
-    const v = this.norm(c.value);
-    const own = c.field === 'ch' ? [...this.valuesOf(m, 'ch'), ...this.valuesOf(m, 'cp')] : this.valuesOf(m, c.field);
-    if (own.some(x => this.norm(x).includes(v))) return true;
+    const alts = this.alts(c.value);
+    const own = (c.field === 'ch' ? [...this.valuesOf(m, 'ch'), ...this.valuesOf(m, 'cp')] : this.valuesOf(m, c.field)).map(x => this.norm(x));
+    if (alts.some(v => own.some(x => x.includes(v)))) return true;
     if (c.field !== 'ch') return false;
     const t = await text();
-    return !!t && t.includes(v);
+    return !!t && alts.some(v => t.includes(v));
   },
   // Use the rules this book matches and has not had yet (called by importBooks before the book is
   // saved, with its chapters; for books on the shelf their text is read when a rule needs it)
@@ -99,8 +101,12 @@ const AutoRules = {
     };
     for (const r of rules) {
       if (done.has(r.id)) continue;
-      let ok = true;
-      for (const c of this.conds(r)) if (!(await this.meets(m, c, text))) { ok = false; break; }
+      // 且: every condition; 或: any one of them
+      let ok = r.mode !== 'any';
+      for (const c of this.conds(r)) {
+        const hit = await this.meets(m, c, text);
+        if (r.mode === 'any' ? hit : !hit) { ok = hit; break; }
+      }
       if (!ok) continue;
       if (r.folder && !m.folderId && Library.folder(r.folder)) { m.folderId = r.folder; m.folder = Library.folder(r.folder).name; }
       if (r.tags?.length) m.userTags = [...new Set([...(m.userTags || []), ...r.tags])];
@@ -112,7 +118,7 @@ const AutoRules = {
   describe(r) {
     const f = r.folder && Library.folder(r.folder) ? `放进「${Library.path(r.folder).map(x => x.name).join(' › ')}」` : '';
     const t = r.tags?.length ? `加标签 ${r.tags.map(x => `「${x}」`).join('')}` : '';
-    return `${this.conds(r).map(c => `${this.FIELDS[c.field] || c.field}有「${c.value}」`).join(' 且 ')} → ${[f, t].filter(Boolean).join('，') || '（还没有设定）'}`;
+    return `${this.conds(r).map(c => `${this.FIELDS[c.field] || c.field}有「${this.alts(c.value).length > 1 ? c.value.split(/[，,、;；]+/).map(x => x.trim()).filter(Boolean).join(' / ') : c.value}」`).join(r.mode === 'any' ? ' 或 ' : ' 且 ')} → ${[f, t].filter(Boolean).join('，') || '（还没有设定）'}`;
   },
   async open() {
     await Library.loadTree();
@@ -124,7 +130,7 @@ const AutoRules = {
         <button class="pk-row strong" data-a="add"><span>新建规则</span></button>
         ${rules.length ? '<button class="pk-row" data-a="all"><span>套用到书架上已有的书</span></button>' : ''}
       </div>
-      <p class="af-note">一条规则可以有几个条件，要全部满足才算（比如同时有这三个角色）。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p>`, 'ar-sheet');
+      <p class="af-note">一格里可以写几个名字（Peter，彼得，蜘蛛侠），有其中一个就算；几个条件之间可以选「且」（都要有）或「或」（有一个就行）。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p>`, 'ar-sheet');
     s.card.onclick = async e => {
       const del = e.target.closest('[data-del]');
       if (del) {
@@ -154,26 +160,38 @@ const AutoRules = {
     const opts = field => [...new Set(metas.flatMap(m => this.valuesOf(m, field)))].sort((a, b) => a.localeCompare(b, 'zh'));
     const folderOpts = sel => `<option value="">（不移动）</option>${(Library.treeRows ? Library.treeRows() : []).map(({ f, depth }) => `<option value="${esc(f.id)}"${f.id === sel ? ' selected' : ''}>${esc('　'.repeat(depth) + f.name)}</option>`).join('')}<option value="+new">＋ 新建文件夹…</option>${sel ? `<option value="+sub">＋ 在「${esc(Library.folder(sel)?.name || '')}」里新建…</option>` : ''}`;
     const s = quickSheet(`
-      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>条件要全部满足</small></div>
+      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>一格写几个名字用逗号隔开，有一个就算</small></div>
       <div class="ar-form">
         <div class="ar-conds"></div>
         <button class="ar-more">＋ 再加一个条件</button>
         <label>放进文件夹 <select class="ar-folder">${folderOpts(old?.folder || '')}</select></label>
-        <label>加标签 <input class="ar-tags" placeholder="用逗号或空格分开，可以不填" value="${esc((old?.tags || []).join('，'))}"></label>
+        <label>加标签 <input class="ar-tags" placeholder="逗号分开，可不填" value="${esc((old?.tags || []).join('，'))}"></label>
       </div>
       <div class="pk-list"><button class="pk-row strong" data-a="save"><span>保存规则</span></button></div>`, 'ar-sheet');
     const box = s.card.querySelector('.ar-conds');
+    // 且 / 或 between the conditions: tap it to switch (one choice for the whole rule)
+    let mode = old?.mode === 'any' ? 'any' : 'all';
+    box.addEventListener('click', e => {
+      if (!e.target.closest('.ar-join')) return;
+      mode = mode === 'any' ? 'all' : 'any';
+      box.querySelectorAll('.ar-join').forEach(b => { b.textContent = mode === 'any' ? '或' : '且'; });
+    });
     let k = 0;
     const addCond = (c = { field: 'cp', value: '' }) => {
       const id = 'ar-v' + k++, row = document.createElement('div');
       row.className = 'ar-cond';
-      row.innerHTML = `<span class="ar-when">${box.children.length ? '且' : '当书的'}</span><select class="ar-field">${Object.entries(this.FIELDS).map(([f, l]) => `<option value="${f}"${f === c.field ? ' selected' : ''}>${l}</option>`).join('')}</select><span>有</span>
+      row.innerHTML = `${box.children.length ? `<button class="ar-when ar-join">${mode === 'any' ? '或' : '且'}</button>` : '<span class="ar-when">当书的</span>'}<select class="ar-field">${Object.entries(this.FIELDS).map(([f, l]) => `<option value="${f}"${f === c.field ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="ar-has">有</span>
         <input class="ar-value" list="${id}" value="${esc(c.value)}"><datalist id="${id}"></datalist><button class="ar-x" aria-label="去掉这个条件">×</button>`;
       box.appendChild(row);
       const f = row.querySelector('.ar-field'), inp = row.querySelector('.ar-value'), dl = row.querySelector('datalist');
       const fill = () => { inp.placeholder = this.HINT[f.value]; dl.innerHTML = opts(f.value).slice(0, 300).map(v => `<option value="${esc(v)}">`).join(''); };
       f.onchange = fill; fill();
-      row.querySelector('.ar-x').onclick = () => { if (box.children.length > 1) { row.remove(); box.querySelector('.ar-when').textContent = '当书的'; } else inp.value = ''; };
+      row.querySelector('.ar-x').onclick = () => {
+        if (box.children.length < 2) { inp.value = ''; return; }
+        row.remove();
+        const first = box.querySelector('.ar-cond .ar-when');
+        if (first?.classList.contains('ar-join')) first.outerHTML = '<span class="ar-when">当书的</span>';
+      };
     };
     (old ? this.conds(old) : [undefined]).forEach(c => addCond(c));
     s.card.querySelector('.ar-more').onclick = () => addCond({ field: 'ch', value: '' });
@@ -192,7 +210,7 @@ const AutoRules = {
       const tags = s.card.querySelector('.ar-tags').value.split(/[，,、\s]+/).map(x => x.trim()).filter(Boolean);
       if (!conds.length) { toast('先写上要匹配的名字'); return; }
       if (!folder && !tags.length) { toast('选一个文件夹或写一个标签'); return; }
-      const rules = await this.rules(), rule = { id: old?.id || 'r' + Date.now().toString(36), conds, folder, tags };
+      const rules = await this.rules(), rule = { id: old?.id || 'r' + Date.now().toString(36), conds, mode, folder, tags };
       const i = rules.findIndex(r => r.id === rule.id);
       // A changed rule counts as new: books it now matches get it (books that had it keep what they got)
       if (old) rule.id = 'r' + Date.now().toString(36);
