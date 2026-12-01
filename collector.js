@@ -154,6 +154,7 @@
     const html = await r.text();
     return { html, doc: new DOMParser().parseFromString(html, 'text/html') };
   };
+  const siteDoc = getDoc;
   // Start from the work's first page; pass a content notice if one is shown, then
   // follow the page's own link to the whole work (all chapters on one page).
   async function fetchWork(id) {
@@ -274,6 +275,9 @@
   }
   // A work's comments, read from its comments pages and left in the inbox (inbox/cm-<id>.json)
   async function commentsOf(id, maxPages, authors) {
+    // A page of the site that does not load (the connection dropped, often when the site is busy) is
+    // tried again like a busy reply; only GitHub not answering means this site blocks sending
+    const getDoc = url => siteDoc(url).catch(e => { throw e?.name === 'TypeError' ? new Error('打开失败 网络') : e; });
     const url = k => `${location.origin}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
     const first = await getDoc(url(1));
     if (/^\s*Retry later\s*$/i.test(first.html.slice(0, 400).replace(/<[^>]+>/g, ''))) throw new Error('打开失败 429');
@@ -320,6 +324,8 @@
     buttons([]);
     say('正在读取书架…');
     const list = (await readShelf()).filter(b => b.w);
+    // Only here, before anything is read, does GitHub not answering mean the site blocks sending
+    if (blocked) { say('这个网站不让页面往外发数据，补收评论做不了。'); return buttons([['好', () => window.__folio.close(), true]]); }
     let job; try { job = JSON.parse(localStorage.getItem(CMJOB)); } catch {}
     if (!job || Date.now() - job.at > 7 * 864e5) job = { at: Date.now(), done: [], missed: [] };
     const save = () => localStorage.setItem(CMJOB, JSON.stringify(job));
@@ -333,19 +339,18 @@
         say(`补收评论 ${job.done.length + job.missed.length + 1} / ${list.length}${k ? `　网站忙，等一下再试（${k}/3）` : ''}\n只收评论，不会重新收书。可以开着这一页等它收完。`);
         try { total += await commentsOf(w, 15); job.done.push(w); break; }
         catch (e) {
-          if (e?.name === 'TypeError') { blocked = true; break; }
-          if (!/429|503|502/.test(e.message) || k === 3) { job.missed.push(w); break; }   // gone or needs signing in: leave it
+          // busy, or a connection that dropped (the site's page or GitHub): wait and try again
+          const busy = e?.name === 'TypeError' || /429|503|502|网络/.test(e?.message || '');
+          if (!busy || k === 3) { job.missed.push(w); break; }                             // gone or needs signing in: leave it
           await sleep(15000 * (k + 1));
         }
       }
-      if (blocked) break;
       save();
       if (job.done.length - told >= 5) { told = job.done.length; await tellBackground(job.done, false); }
       await sleep(WAIT);
     }
     keepAwake(false);
     progress(1, 1);
-    if (blocked) { say('这个网站不让页面往外发数据，补收评论做不了。后台会慢慢收。'); return buttons([['好', () => window.__folio.close(), true]]); }
     await tellBackground(job.done, !job.missed.length || job.done.length + job.missed.length >= list.length);
     localStorage.removeItem(CMJOB);
     say(`补收评论完成：${job.done.length} 本，共 ${total} 条${job.missed.length ? `；${job.missed.length} 本读不到（可能已删除或要登录）` : ''}。\n下次打开 Folio 时会放进各本书。`);
