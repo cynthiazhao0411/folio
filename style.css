@@ -1447,7 +1447,7 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
 .qc-sign { display: flex; align-items: center; gap: .7em; font-size: .88em; margin-bottom: .6em; }
 .qc-sign input { flex: 1; font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: .45em .7em; background: var(--bg); color: var(--fg); }
 .qc-mark { display: flex; align-items: center; gap: .5em; font-size: .85em; color: var(--muted); margin-bottom: .8em; }
-.sheet-modal.fixed:has(.qc-sheet), .sheet-modal.fixed:has(.rt-sheet), .sheet-modal.fixed:has(.rd-sheet) { z-index: 60; }   /* above the reader (书摘卡片 opens from it) */
+.sheet-modal.fixed:has(.qc-sheet), .sheet-modal.fixed:has(.rt-sheet), .sheet-modal.fixed:has(.rd-sheet) { z-index: 140; }   /* above the reader (书摘卡片 opens from it) and the book's card (评分明细 opens from it) */
 .qc-styles { display: flex; gap: .6em; overflow-x: auto; padding: 4px 4px .7em; scrollbar-width: none; justify-content: center; }
 .qc-styles button { flex: none; border: none; background: none; color: var(--muted); font: inherit; font-size: .78em; display: flex; flex-direction: column; align-items: center; gap: .35em; padding: 0; }
 .qc-sheet .qc-styles img { display: block; width: 50px; height: 66px; max-width: none; border-radius: 5px; box-shadow: 0 1px 5px rgba(0,0,0,.16); object-fit: cover; }
@@ -1592,3 +1592,20 @@ body.theme-night .bottom-nav .nav-pill { background: color-mix(in srgb, var(--ac
 .clip-foot > span { display: flex; gap: .5em; }
 .clip-unkeep { border: 0; background: none; color: var(--muted); font: inherit; padding: .2em .3em; }
 .af-sheet .pk-row span small { display: block; font-size: .8em; margin-top: .2em; line-height: 1.5; }
+html:has(body.theme-fade) { transition: background-color .4s; }
+
+/* v1.5.6: a review can be written or changed later, from 评分明细 */
+.rd-review { display: block; margin: .35em 0 0; padding: .2em 0; border: 0; background: none; font: inherit; font-size: .85em; color: var(--accent); cursor: pointer; }
+.rp-hint { font-size: .9em; color: var(--muted); margin: .2em 0 .4em; }
+/* a comment's words can be chosen and copied (press and hold); the rest of the sheet stays as it was */
+.sheet-modal.fixed .cm-text, .sheet-modal.fixed .cm-text * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+/* v1.5.6 自动归档: several conditions in one rule */
+.ar-conds { display: flex; flex-direction: column; gap: .55em; }
+.ar-cond { display: grid; grid-template-columns: auto auto auto 1fr auto; align-items: center; gap: .4em; }
+.ar-cond .ar-value { min-width: 0; width: 100%; }
+.ar-when { color: var(--muted); font-size: .9em; white-space: nowrap; }
+.ar-x { border: 0; background: none; color: var(--muted); font-size: 1.3em; line-height: 1; padding: 0 .2em; cursor: pointer; }
+.ar-more { align-self: flex-start; border: 1px dashed var(--line); background: none; color: var(--accent); border-radius: 999px; padding: .35em .9em; font: inherit; font-size: .9em; margin: .2em 0 .4em; cursor: pointer; }
+.ar-rule .ar-btns { display: flex; gap: .3em; flex: none; }
+@media (max-width: 420px) { .ar-cond { grid-template-columns: auto auto 1fr auto; } .ar-cond > span:nth-of-type(2) { display: none; } }

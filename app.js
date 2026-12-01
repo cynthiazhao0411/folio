@@ -17,7 +17,11 @@ function applySettings() {
   if (THEMES[settings.theme]) document.body.classList.add(THEMES[settings.theme]);
   const tb = document.getElementById('shelf-theme');
   if (tb) { tb.innerHTML = THEME_ICONS[settings.theme] + `<span>${THEME_NAMES[settings.theme]}</span>`; }
-  try { localStorage.setItem('folio-bg', getComputedStyle(document.body).getPropertyValue('--bg').trim()); } catch {}   // painted first at the next start
+  // The page behind the shelf (painted first at start, before the theme is known, from folio-bg)
+  // follows the theme too: past the first screen of a long shelf it is what shows
+  const bg = getComputedStyle(document.body).getPropertyValue('--bg').trim();
+  document.documentElement.style.background = bg;
+  try { localStorage.setItem('folio-bg', bg); } catch {}   // painted first at the next start
   const tc = document.querySelector('meta[name="theme-color"]');
   if (tc && document.getElementById('reader')?.classList.contains('hidden')) tc.content = getComputedStyle(document.body).getPropertyValue('--bg').trim();
   document.documentElement.style.setProperty('--font-size', settings.font + 'px');
@@ -383,7 +387,7 @@ async function importBooks(sources, open = true, onProgress) {
         ...(old ? {} : { isNew: true }),                     // the 新 mark, until the book is first opened
         lastReadAt: old?.lastReadAt,
         progress: old?.progress,
-      }));
+      }, chapters));
       const [m, c] = await Promise.all([DB.getMeta(book.id), DB.getContent(book.id)]);   // read back to be sure
       if (!m || !c?.chapters?.length) throw new Error('写入后读不到，没有保存成功');
       if (old) updated++;

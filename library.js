@@ -416,6 +416,7 @@ const Ratings = {
         <div class="rd-row" data-i="${i}">
           <div class="rd-top">${starsHTML(r.v)}<span>${fmtRating(r.v)}</span><small>${date(r.at)}${r.read ? ` · 第 ${r.read} 遍` : ''}</small><button class="rd-del" data-del="${i}">删除</button></div>
           ${r.text ? `<div class="rd-text">${esc(r.text)}</div>` : ''}
+          <button class="rd-review" data-rev="${i}">${r.text ? '修改书评' : '＋ 补写书评'}</button>
         </div>`).join('')}</div>
       <div class="pk-list"><button class="pk-row strong" data-a="new"><span>${list.length ? '再评一次 · 写书评' : '评分 · 写书评'}</span></button></div>`, 'rd-sheet');
     s.card.onclick = async e => {
@@ -430,7 +431,28 @@ const Ratings = {
         s.close(); toast('已删除这次评分'); Library.render(); this.details(id);
         return;
       }
+      const rev = e.target.closest('[data-rev]');
+      if (rev) { s.close(); this.review(id, +rev.dataset.rev); return; }
       if (e.target.closest('[data-a=new]')) { s.close(); this.rate(id); }
+    };
+  },
+  // Write, change or clear the review of one rating, any time later: the stars stay as they were
+  async review(id, i) {
+    const m = await DB.getMeta(id), r = m?.ratings?.[i];
+    if (!r) return;
+    const date = new Date(r.at || Date.now()).toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric' });
+    const s = quickSheet(`
+      <div class="pk-title">${r.text ? '修改书评' : '补写书评'}<small>${esc(bookName(m.title))} · ${starsHTML(r.v)} ${fmtRating(r.v)} 星 · ${date}</small></div>
+      <textarea class="rt-text" maxlength="3000" placeholder="读完的感受、喜欢的地方、想记住的……">${esc(r.text || '')}</textarea>
+      <div class="pk-list"><button class="pk-row strong" data-a="save"><span>保存书评</span></button></div>`, 'rt-sheet');
+    s.card.querySelector('[data-a=save]').onclick = async () => {
+      const meta = await DB.getMeta(id), x = meta?.ratings?.[i];
+      if (!x) return s.close();
+      const text = s.card.querySelector('.rt-text').value.trim();
+      if (text) { x.text = text; x.textAt = Date.now(); } else { delete x.text; delete x.textAt; }
+      await DB.putMeta(meta);
+      if (typeof current !== 'undefined' && current?.id === id) Object.assign(current, { ratings: meta.ratings });
+      s.close(); toast(text ? '书评已保存' : '书评已清空'); Library.render(); this.details(id);
     };
   },
   // Rate (half stars) and, if you like, write a review with it
@@ -440,7 +462,7 @@ const Ratings = {
     const s = quickSheet(`
       <div class="pk-title">评分<small>${esc(bookName(m.title))}</small></div>
       <div class="rt-pick"></div><div class="rt-val">滑动或点星星，可以半星</div>
-      <textarea class="rt-text" maxlength="3000" placeholder="写几句书评（可以不写）"></textarea>
+      <textarea class="rt-text" maxlength="3000" placeholder="写几句书评：读完的感受、喜欢的地方……（可以不写，以后在评分明细里随时补）"></textarea>
       <div class="pk-list"><button class="pk-row strong" data-a="save" disabled><span>保存</span></button></div>`, 'rt-sheet');
     const save = s.card.querySelector('[data-a=save]'), val = s.card.querySelector('.rt-val');
     starPicker(s.card.querySelector('.rt-pick'), 0, x => { v = x; save.disabled = false; }, x => { val.textContent = `${fmtRating(x)} 星`; });
@@ -468,7 +490,7 @@ function askRating(m) {
       <div class="rp-title">${esc(bookName(m.title))}</div>
       <div class="rp-q">给这本书打个分吧</div>
       <div class="rp-stars"></div>
-      <div class="rp-review hidden"><textarea maxlength="3000" placeholder="写几句书评（可以不写）"></textarea><button class="rp-save">保存</button></div>
+      <div class="rp-review hidden"><div class="rp-hint">趁着刚读完，写几句书评吧</div><textarea maxlength="3000" placeholder="读完的感受、喜欢的地方、想记住的……&#10;可以不写，以后在书的「评分明细」里随时补"></textarea><button class="rp-save">保存</button></div>
       <button class="rp-later">以后再说</button>
     </div>`;
   document.body.appendChild(root);

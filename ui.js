@@ -113,6 +113,7 @@ const Sheet = {
       h0 = card.getBoundingClientRect().height;
       if (!card.style.height) card._fullH = h0;
       if (e.target.closest('input, textarea')) y0 = null;            // typing, not dragging
+      if (e.target.closest('.cm-text') || String(getSelection() || '')) y0 = null;   // choosing words in a comment, not dragging
     }, { passive: true });
     card.addEventListener('touchmove', e => {
       if (y0 === null) return;
