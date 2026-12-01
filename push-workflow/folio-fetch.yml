@@ -351,6 +351,8 @@ jobs:
             const found = round.found.map(({ w, t, c, n }) => ({ w, t, c, n }));
             round.found = [];
             for (const w of Object.keys(cm)) if (!list.some(b => String(b.w) === w)) delete cm[w];   // finished or gone
+            // Works the busy site did not answer stay in the round (tried in the next run, at most 3 times)
+            if (!out && list.some(b => !round.done.includes(String(b.w)) && !round.missed.includes(String(b.w)))) out = true;
             let res;
             if (out) {
               res = { ...state, round, cm, found: [...(state.round ? state.found || [] : []), ...found] };
@@ -374,10 +376,19 @@ jobs:
             const left = shelf.filter(b => !job.done.includes(String(b.w)) && !job.missed.includes(String(b.w)));
             log(`补收评论: ${job.done.length} of ${shelf.length} done, ${left.length} left`);
             let since = 0, out = false;
-            const save = () => put('fetch/comments-all.json', JSON.stringify(job), 'fetch: comments of the shelf');
+            // Saved by merging: the bookmark may be doing 补收评论 in a page at the same time (its works count
+            // as done here too), and once it says finished this run stops
+            let stop = false;
+            const save = () => updateJson('fetch/comments-all.json', remote => {
+              if (remote?.finished && !job.finished) { stop = true; return undefined; }
+              if (remote?.done) job.done = [...new Set([...job.done, ...remote.done])];
+              return job;
+            }, 'fetch: comments of the shelf');
             for (const b of left) {
               if (Date.now() > until) { out = true; break; }
+              if (stop) break;
               const w = String(b.w);
+              if (job.done.includes(w)) continue;
               try {
                 const doc = (await getDoc(`${b.s}/works/${w}?view_adult=true`)).doc;
                 await sleep(GAP);
@@ -395,6 +406,7 @@ jobs:
               await sleep(GAP);
               if (++since >= 5) { since = 0; try { await save(); } catch (e) { log('comments-all not saved:', e.message); } }
             }
+            if (stop) { log('补收评论: finished in the page (the bookmark)'); return { finished: true }; }
             if (!out && !shelf.some(b => !job.done.includes(String(b.w)) && !job.missed.includes(String(b.w)))) {
               job.finished = Date.now();
               log(`补收评论: finished, ${job.done.length} works${job.missed.length ? `, ${job.missed.length} could not be read` : ''}`);

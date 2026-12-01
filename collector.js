@@ -272,22 +272,84 @@
     }
     return out;
   }
+  // A work's comments, read from its comments pages and left in the inbox (inbox/cm-<id>.json)
+  async function commentsOf(id, maxPages, authors) {
+    const url = k => `${location.origin}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
+    const first = await getDoc(url(1));
+    if (/^\s*Retry later\s*$/i.test(first.html.slice(0, 400).replace(/<[^>]+>/g, ''))) throw new Error('打开失败 429');
+    authors ||= [...first.doc.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+    const pages = Math.min(maxPages, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')].map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
+    const list = parseComments(first.doc, authors);
+    for (let k = 2; k <= pages; k++) { await sleep(1200); list.push(...parseComments((await getDoc(url(k))).doc, authors)); }
+    const seen = new Set();
+    const text = JSON.stringify({ w: String(id), at: Date.now(), list: list.filter(c => !seen.has(c.id) && seen.add(c.id)) });
+    const path = `/contents/inbox/cm-${id}.json`, body = { message: 'inbox: comments ' + id, branch: CFG.branch, content: utf8b64(text) };
+    try { await api('PUT', body, path); }
+    catch (e) { if (e.status !== 422) throw e; body.sha = (await api('GET', null, path + '?ref=' + CFG.branch)).sha; await api('PUT', body, path); }
+    return JSON.parse(text).list.length;
+  }
   async function sendComments(w) {
     if (!CFG.repo || blocked || w.b64) return;
     try {
       const page = new DOMParser().parseFromString(w.html, 'text/html');
-      const authors = [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-      const url = k => `${location.origin}/works/${w.id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
-      const first = await getDoc(url(1));
-      const pages = Math.min(5, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')].map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
-      const list = parseComments(first.doc, authors);
-      for (let k = 2; k <= pages; k++) { await sleep(1200); list.push(...parseComments((await getDoc(url(k))).doc, authors)); }
-      const seen = new Set();
-      const text = JSON.stringify({ w: String(w.id), at: Date.now(), list: list.filter(c => !seen.has(c.id) && seen.add(c.id)) });
-      const path = `/contents/inbox/cm-${w.id}.json`, body = { message: 'inbox: comments ' + w.id, branch: CFG.branch, content: utf8b64(text) };
-      try { await api('PUT', body, path); }
-      catch (e) { if (e.status !== 422) throw e; body.sha = (await api('GET', null, path + '?ref=' + CFG.branch)).sha; await api('PUT', body, path); }
+      await commentsOf(w.id, 5, [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean));
     } catch (e) { console.warn('comments', e); }
+  }
+
+  // ---------- 补收评论: the comments of every book on the shelf, read here in the page ----------
+  // Only comments: no book is collected again, nothing on the shelf changes. Its place is kept on
+  // this device (a reload goes on), and the background's 补收评论 (fetch/comments-all.json) is told
+  // which works are done, so the two never read the same work twice.
+  const CMJOB = 'folio-comments-all';
+  async function tellBackground(done, finished) {
+    const path = '/contents/fetch/comments-all.json';
+    for (let i = 0; i < 3; i++) {
+      try {
+        let job = { asked: Date.now() }, sha;
+        try { const f = await api('GET', null, path + '?ref=' + CFG.branch); sha = f.sha; job = JSON.parse(decodeURIComponent(escape(atob(f.content.replace(/\n/g, ''))))); } catch (e) { if (e.status !== 404) throw e; }
+        if (job.finished && !finished) return;
+        job.done = [...new Set([...(job.done || []), ...done])];
+        if (finished) job.finished = Date.now();
+        await api('PUT', { message: 'fetch: comments of the shelf', branch: CFG.branch, content: utf8b64(JSON.stringify(job)), ...(sha ? { sha } : {}) }, path);
+        return;
+      } catch (e) { if (e.status !== 409 && e.status !== 422) return; await sleep(800); }
+    }
+  }
+  async function allComments() {
+    if (!CFG.repo) { say('补收评论需要 Folio 的设备同步（私有仓库）。'); return buttons([['好', () => window.__folio.close(), true]]); }
+    buttons([]);
+    say('正在读取书架…');
+    const list = (await readShelf()).filter(b => b.w);
+    let job; try { job = JSON.parse(localStorage.getItem(CMJOB)); } catch {}
+    if (!job || Date.now() - job.at > 7 * 864e5) job = { at: Date.now(), done: [], missed: [] };
+    const save = () => localStorage.setItem(CMJOB, JSON.stringify(job));
+    keepAwake(true);
+    let told = 0, total = 0;
+    for (let i = 0; i < list.length; i++) {
+      const w = String(list[i].w);
+      if (job.done.includes(w) || job.missed.includes(w)) continue;
+      progress(job.done.length + job.missed.length, list.length);
+      for (let k = 0; k < 4; k++) {
+        say(`补收评论 ${job.done.length + job.missed.length + 1} / ${list.length}${k ? `　网站忙，等一下再试（${k}/3）` : ''}\n只收评论，不会重新收书。可以开着这一页等它收完。`);
+        try { total += await commentsOf(w, 15); job.done.push(w); break; }
+        catch (e) {
+          if (e?.name === 'TypeError') { blocked = true; break; }
+          if (!/429|503|502/.test(e.message) || k === 3) { job.missed.push(w); break; }   // gone or needs signing in: leave it
+          await sleep(15000 * (k + 1));
+        }
+      }
+      if (blocked) break;
+      save();
+      if (job.done.length - told >= 5) { told = job.done.length; await tellBackground(job.done, false); }
+      await sleep(WAIT);
+    }
+    keepAwake(false);
+    progress(1, 1);
+    if (blocked) { say('这个网站不让页面往外发数据，补收评论做不了。后台会慢慢收。'); return buttons([['好', () => window.__folio.close(), true]]); }
+    await tellBackground(job.done, !job.missed.length || job.done.length + job.missed.length >= list.length);
+    localStorage.removeItem(CMJOB);
+    say(`补收评论完成：${job.done.length} 本，共 ${total} 条${job.missed.length ? `；${job.missed.length} 本读不到（可能已删除或要登录）` : ''}。\n下次打开 Folio 时会放进各本书。`);
+    buttons([['好', () => window.__folio.close(), true]]);
   }
 
   async function deliver(w) {
@@ -633,6 +695,7 @@
             update();
           }],
           ['查更新', checkShelf],
+          ['补收评论', allComments],
           [`送出 ${picked.size} 篇`, () => picked.size && collect([...picked], counts), true],
         ]);
       };
@@ -659,8 +722,8 @@
     } else if (fileLinks().length) {
       pickFiles(fileLinks());
     } else {
-      say('这一页没有可以收的作品或电子书文件。可以检查书架上连载的更新。');
-      buttons([['检查书架更新', checkShelf, true]]);
+      say('这一页没有可以收的作品或电子书文件。可以检查书架上连载的更新，或者把书架上每本书的评论收一遍（只收评论）。');
+      buttons([['补收评论', allComments], ['检查书架更新', checkShelf, true]]);
     }
   }
 
