@@ -67,7 +67,7 @@ const AutoFollow = {
 
 const AutoRules = {
   FIELDS: { cp: 'CP', ch: '角色', tag: '标签', author: '作者' },
-  HINT: { cp: '如 甲/乙', ch: '如 Peter，彼得', tag: '标签名', author: '作者名' },
+  HINT: { cp: 'CP 名', ch: '角色名', tag: '标签名', author: '作者名' },
   valuesOf(m, field) { return field === 'author' ? (m.authors || []) : bookValues(m, field); },
   norm: v => String(v || '').trim().toLowerCase(),
   // A rule has one or more conditions, all of which a book must meet (like the shelf's 筛选);
@@ -101,12 +101,7 @@ const AutoRules = {
     };
     for (const r of rules) {
       if (done.has(r.id)) continue;
-      // 且: every condition; 或: any one of them
-      let ok = r.mode !== 'any';
-      for (const c of this.conds(r)) {
-        const hit = await this.meets(m, c, text);
-        if (r.mode === 'any' ? hit : !hit) { ok = hit; break; }
-      }
+      const ok = await this.test(r, c => this.meets(m, c, text));
       if (!ok) continue;
       if (r.folder && !m.folderId && Library.folder(r.folder)) { m.folderId = r.folder; m.folder = Library.folder(r.folder).name; }
       if (r.tags?.length) m.userTags = [...new Set([...(m.userTags || []), ...r.tags])];
@@ -115,10 +110,32 @@ const AutoRules = {
     if (done.size) m.autoApplied = [...done];
     return m;
   },
+  // Each condition after the first is joined to the one before by 且 or 或 (its own choice). 或 binds
+  // the conditions next to each other, 且 separates them: Peter 或 彼得 且 Tony 或 斯塔克 means
+  // (Peter or 彼得) and (Tony or 斯塔克). A rule from v1.5.6 (mode: any) is 或 throughout.
+  join: (r, c, i) => i === 0 ? null : c.join || (r.mode === 'any' ? 'or' : 'and'),
+  groups(r) {
+    const gs = [];
+    this.conds(r).forEach((c, i) => { if (this.join(r, c, i) === 'or') gs[gs.length - 1].push(c); else gs.push([c]); });
+    return gs;
+  },
+  async test(r, hit) {
+    for (const g of this.groups(r)) {
+      let any = false;
+      for (const c of g) if (await hit(c)) { any = true; break; }
+      if (!any) return false;
+    }
+    return true;
+  },
+  say(c) { return `${this.FIELDS[c.field] || c.field}有「${String(c.value).split(/[，,、;；]+/).map(x => x.trim()).filter(Boolean).join(' / ')}」`; },
+  logic(r) {
+    const gs = this.groups(r);
+    return gs.map(g => g.length > 1 && gs.length > 1 ? `（${g.map(c => this.say(c)).join(' 或 ')}）` : g.map(c => this.say(c)).join(' 或 ')).join(' 且 ');
+  },
   describe(r) {
     const f = r.folder && Library.folder(r.folder) ? `放进「${Library.path(r.folder).map(x => x.name).join(' › ')}」` : '';
     const t = r.tags?.length ? `加标签 ${r.tags.map(x => `「${x}」`).join('')}` : '';
-    return `${this.conds(r).map(c => `${this.FIELDS[c.field] || c.field}有「${this.alts(c.value).length > 1 ? c.value.split(/[，,、;；]+/).map(x => x.trim()).filter(Boolean).join(' / ') : c.value}」`).join(r.mode === 'any' ? ' 或 ' : ' 且 ')} → ${[f, t].filter(Boolean).join('，') || '（还没有设定）'}`;
+    return `${this.logic(r)} → ${[f, t].filter(Boolean).join('，') || '（还没有设定）'}`;
   },
   async open() {
     await Library.loadTree();
@@ -130,7 +147,7 @@ const AutoRules = {
         <button class="pk-row strong" data-a="add"><span>新建规则</span></button>
         ${rules.length ? '<button class="pk-row" data-a="all"><span>套用到书架上已有的书</span></button>' : ''}
       </div>
-      <p class="af-note">一格里可以写几个名字（Peter，彼得，蜘蛛侠），有其中一个就算；几个条件之间可以选「且」（都要有）或「或」（有一个就行）。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p>`, 'ar-sheet');
+      <p class="af-note">一格里可以写几个名字（Peter，彼得，蜘蛛侠），有其中一个就算。每个条件前面的「且 / 或」可以单独点换：「且」是这一条也要满足，「或」是和上一条有一个就行。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p>`, 'ar-sheet');
     s.card.onclick = async e => {
       const del = e.target.closest('[data-del]');
       if (del) {
@@ -159,42 +176,74 @@ const AutoRules = {
     const metas = (await DB.allMeta()).filter(m => !m.trashedAt);
     const opts = field => [...new Set(metas.flatMap(m => this.valuesOf(m, field)))].sort((a, b) => a.localeCompare(b, 'zh'));
     const folderOpts = sel => `<option value="">（不移动）</option>${(Library.treeRows ? Library.treeRows() : []).map(({ f, depth }) => `<option value="${esc(f.id)}"${f.id === sel ? ' selected' : ''}>${esc('　'.repeat(depth) + f.name)}</option>`).join('')}<option value="+new">＋ 新建文件夹…</option>${sel ? `<option value="+sub">＋ 在「${esc(Library.folder(sel)?.name || '')}」里新建…</option>` : ''}`;
+    // The form scrolls inside the sheet (however many conditions), with 保存 always in sight below it
     const s = quickSheet(`
-      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>一格写几个名字用逗号隔开，有一个就算</small></div>
-      <div class="ar-form">
+      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>一格写几个名字用逗号隔开，有一个就算；点「且 / 或」切换</small></div>
+      <div class="ar-form sheet-scroll">
         <div class="ar-conds"></div>
         <button class="ar-more">＋ 再加一个条件</button>
+        <div class="ar-logic"></div>
         <label>放进文件夹 <select class="ar-folder">${folderOpts(old?.folder || '')}</select></label>
         <label>加标签 <input class="ar-tags" placeholder="逗号分开，可不填" value="${esc((old?.tags || []).join('，'))}"></label>
       </div>
-      <div class="pk-list"><button class="pk-row strong" data-a="save"><span>保存规则</span></button></div>`, 'ar-sheet');
-    const box = s.card.querySelector('.ar-conds');
-    // 且 / 或 between the conditions: tap it to switch (one choice for the whole rule)
-    let mode = old?.mode === 'any' ? 'any' : 'all';
-    box.addEventListener('click', e => {
-      if (!e.target.closest('.ar-join')) return;
-      mode = mode === 'any' ? 'all' : 'any';
-      box.querySelectorAll('.ar-join').forEach(b => { b.textContent = mode === 'any' ? '或' : '且'; });
-    });
+      <div class="pk-list ar-save"><button class="pk-row strong" data-a="save"><span>保存规则</span></button></div>`, 'ar-sheet ar-edit');
+    const box = s.card.querySelector('.ar-conds'), logicEl = s.card.querySelector('.ar-logic');
+    const read = () => [...box.querySelectorAll('.ar-cond')].map((r, i) => ({ field: r.querySelector('.ar-field').value, value: r.querySelector('.ar-value').value.trim(), ...(i ? { join: r.querySelector('.ar-join').dataset.j } : {}) }));
+    // What the rule means, in words, and how many books on the shelf it matches now
+    let timer, seq = 0;
+    const preview = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const conds = read().filter(c => c.value), my = ++seq;
+        if (!conds.length) { logicEl.textContent = ''; return; }
+        const r = { conds };
+        logicEl.innerHTML = `<b>意思是：</b>${esc(this.logic(r))}<br><small>正在数书架上符合的书…</small>`;
+        let n = 0;
+        for (const m of metas) {
+          let plain;
+          const text = async () => plain ??= this.norm(((await DB.getContent(m.id).catch(() => null))?.chapters || []).map(x => (x.html || '').replace(/<[^>]+>/g, ' ')).join('\n'));
+          if (await this.test(r, c => this.meets(m, c, text))) n++;
+          if (my !== seq) return;
+        }
+        if (my === seq) logicEl.querySelector('small').textContent = `书架上现在有 ${n} 本符合`;
+      }, 350);
+    };
     let k = 0;
-    const addCond = (c = { field: 'cp', value: '' }) => {
-      const id = 'ar-v' + k++, row = document.createElement('div');
+    const addCond = (c = { field: 'ch', value: '' }) => {
+      const id = 'ar-v' + k++, row = document.createElement('div'), first = !box.children.length;
+      const j = c.join || (old?.mode === 'any' ? 'or' : 'and');
       row.className = 'ar-cond';
-      row.innerHTML = `${box.children.length ? `<button class="ar-when ar-join">${mode === 'any' ? '或' : '且'}</button>` : '<span class="ar-when">当书的</span>'}<select class="ar-field">${Object.entries(this.FIELDS).map(([f, l]) => `<option value="${f}"${f === c.field ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="ar-has">有</span>
+      row.innerHTML = `${first ? '<span class="ar-when">当书的</span>' : `<button class="ar-when ar-join" data-j="${j}">${j === 'or' ? '或' : '且'}</button>`}<select class="ar-field">${Object.entries(this.FIELDS).map(([f, l]) => `<option value="${f}"${f === c.field ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="ar-has">有</span>
         <input class="ar-value" list="${id}" value="${esc(c.value)}"><datalist id="${id}"></datalist><button class="ar-x" aria-label="去掉这个条件">×</button>`;
       box.appendChild(row);
       const f = row.querySelector('.ar-field'), inp = row.querySelector('.ar-value'), dl = row.querySelector('datalist');
       const fill = () => { inp.placeholder = this.HINT[f.value]; dl.innerHTML = opts(f.value).slice(0, 300).map(v => `<option value="${esc(v)}">`).join(''); };
-      f.onchange = fill; fill();
+      f.onchange = () => { fill(); preview(); }; fill();
+      inp.oninput = preview;
       row.querySelector('.ar-x').onclick = () => {
-        if (box.children.length < 2) { inp.value = ''; return; }
+        if (box.children.length < 2) { inp.value = ''; preview(); return; }
         row.remove();
-        const first = box.querySelector('.ar-cond .ar-when');
-        if (first?.classList.contains('ar-join')) first.outerHTML = '<span class="ar-when">当书的</span>';
+        const head = box.querySelector('.ar-cond .ar-when');
+        if (head?.classList.contains('ar-join')) head.outerHTML = '<span class="ar-when">当书的</span>';
+        preview();
       };
+      return row;
     };
-    (old ? this.conds(old) : [undefined]).forEach(c => addCond(c));
-    s.card.querySelector('.ar-more').onclick = () => addCond({ field: 'ch', value: '' });
+    // Each 且 / 或 is its own: tap one to switch just that one
+    box.addEventListener('click', e => {
+      const b = e.target.closest('.ar-join');
+      if (!b) return;
+      b.dataset.j = b.dataset.j === 'or' ? 'and' : 'or';
+      b.textContent = b.dataset.j === 'or' ? '或' : '且';
+      preview();
+    });
+    (old ? this.conds(old).map((c, i) => ({ ...c, join: this.join(old, c, i) || undefined })) : [undefined]).forEach(c => addCond(c));
+    s.card.querySelector('.ar-more').onclick = () => {
+      const last = [...box.querySelectorAll('.ar-field')].pop()?.value || 'ch';
+      addCond({ field: last, value: '' }).querySelector('.ar-value').focus();
+      preview();
+    };
+    preview();
     // A folder can be made right here
     const fsel = s.card.querySelector('.ar-folder');
     let last = fsel.value;
@@ -205,12 +254,13 @@ const AutoRules = {
       fsel.innerHTML = folderOpts(last);
     };
     s.card.querySelector('[data-a=save]').onclick = async () => {
-      const conds = [...box.querySelectorAll('.ar-cond')].map(r => ({ field: r.querySelector('.ar-field').value, value: r.querySelector('.ar-value').value.trim() })).filter(c => c.value);
+      const conds = read().filter(c => c.value);
+      if (conds[0]) delete conds[0].join;
       const folder = last;
       const tags = s.card.querySelector('.ar-tags').value.split(/[，,、\s]+/).map(x => x.trim()).filter(Boolean);
       if (!conds.length) { toast('先写上要匹配的名字'); return; }
       if (!folder && !tags.length) { toast('选一个文件夹或写一个标签'); return; }
-      const rules = await this.rules(), rule = { id: old?.id || 'r' + Date.now().toString(36), conds, mode, folder, tags };
+      const rules = await this.rules(), rule = { id: old?.id || 'r' + Date.now().toString(36), conds, folder, tags };
       const i = rules.findIndex(r => r.id === rule.id);
       // A changed rule counts as new: books it now matches get it (books that had it keep what they got)
       if (old) rule.id = 'r' + Date.now().toString(36);

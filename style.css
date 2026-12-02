@@ -1611,3 +1611,11 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 @media (max-width: 420px) { .ar-cond { grid-template-columns: auto auto 1fr auto; } .ar-cond .ar-has { display: none; } }
 
 .ar-join { border: 1px solid var(--line); background: none; border-radius: 999px; padding: .15em .6em; color: var(--accent); font: inherit; font-size: .9em; cursor: pointer; }
+
+/* v1.5.8: the rule form scrolls inside its sheet, 保存 stays below it */
+.sheet-card.ar-edit { max-height: calc(100% - env(safe-area-inset-top) - 16px); display: flex; flex-direction: column; }
+.ar-edit .ar-form.sheet-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin-bottom: .4em; padding-bottom: .4em; }
+.ar-edit .ar-save { flex: none; }
+.ar-logic { font-size: .88em; line-height: 1.6; color: var(--fg); background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 10px; padding: .55em .75em; }
+.ar-logic:empty { display: none; }
+.ar-logic small { color: var(--muted); }
