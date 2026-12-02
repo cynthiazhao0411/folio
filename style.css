@@ -1619,3 +1619,9 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .ar-logic { font-size: .88em; line-height: 1.6; color: var(--fg); background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 10px; padding: .55em .75em; }
 .ar-logic:empty { display: none; }
 .ar-logic small { color: var(--muted); }
+
+/* v1.5.9: rows are just your own words; the form can fill the screen */
+.ar-cond { grid-template-columns: auto 1fr auto !important; }
+.ar-edit .sheet-grip { width: 44px; height: 5px; cursor: grab; touch-action: none; position: relative; flex: none; }
+.ar-edit .sheet-grip::before { content: ''; position: absolute; inset: -14px -60px; }
+.sheet-modal.ar-full .sheet-card.ar-edit { height: 100%; max-height: none; border-radius: 0; padding-top: calc(env(safe-area-inset-top) + 12px); }
