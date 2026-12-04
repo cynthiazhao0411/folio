@@ -149,12 +149,13 @@ const AutoRules = {
     const rules = await this.rules();
     const s = quickSheet(`
       <div class="pk-title">自动归档<small>新书入架（包括自动追更）时，按规则放进文件夹、加标签</small></div>
-      <div class="ar-list">${rules.map(r => `<div class="ar-rule"><span>${esc(this.describe(r))}</span><span class="ar-btns"><button data-edit="${esc(r.id)}">修改</button><button data-del="${esc(r.id)}">删除</button></span></div>`).join('') || '<p class="fp-none">还没有规则。</p>'}</div>
-      <div class="pk-list">
+      <div class="ar-scroll sheet-scroll"><div class="ar-list">${rules.map(r => `<div class="ar-rule"><span>${esc(this.describe(r))}</span><span class="ar-btns"><button data-edit="${esc(r.id)}">修改</button><button data-del="${esc(r.id)}">删除</button></span></div>`).join('') || '<p class="fp-none">还没有规则。</p>'}</div>
+        <p class="af-note">一格里可以写几个词（用逗号隔开），有其中一个就算。每个条件前面的「且 / 或」可以单独点换：「且」是这一条也要满足，「或」是和上一条有一个就行。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p></div>
+      <div class="pk-list ar-save">
         <button class="pk-row strong" data-a="add"><span>新建规则</span></button>
         ${rules.length ? '<button class="pk-row" data-a="all"><span>套用到书架上已有的书</span></button>' : ''}
-      </div>
-      <p class="af-note">一格里可以写几个名字（Peter，彼得，蜘蛛侠），有其中一个就算。每个条件前面的「且 / 或」可以单独点换：「且」是这一条也要满足，「或」是和上一条有一个就行。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p>`, 'ar-sheet');
+      </div>`, 'ar-sheet ar-edit');
+    this.grow(s);
     s.card.onclick = async e => {
       const del = e.target.closest('[data-del]');
       if (del) {
@@ -180,8 +181,12 @@ const AutoRules = {
   },
   // A rule: one or more conditions (all must be met), then the folder and / or tags
   // Pull the grip up, or tap it: the form fills the screen; pull it down from the top to close
-  grow(s) {
+  grow(s, back) {
     const grip = s.card.querySelector('.sheet-grip'), modal = s.root;
+    // Full screen: a bar with ‹ 返回 at the top left (the form goes back to the list, unsaved)
+    const title = s.card.querySelector('.pk-title')?.firstChild?.textContent?.trim() || '';
+    grip.insertAdjacentHTML('afterend', `<div class="cm-bar ar-bar"><button class="cm-back" aria-label="返回">‹ 返回</button><b>${esc(title)}</b><span></span></div>`);
+    s.card.querySelector('.ar-bar .cm-back').onclick = async () => { await s.close(); if (back) back(); };
     const full = () => { if (!modal.classList.contains('ar-full')) { s.card.style.transform = ''; modal.classList.add('ar-full'); } };
     let y0 = null, moved = false;
     grip.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; try { grip.setPointerCapture(e.pointerId); } catch {} });
@@ -204,7 +209,7 @@ const AutoRules = {
       </div>
       <div class="pk-list ar-save"><button class="pk-row strong" data-a="save"><span>保存规则</span></button></div>`, 'ar-sheet ar-edit');
     const box = s.card.querySelector('.ar-conds'), logicEl = s.card.querySelector('.ar-logic');
-    this.grow(s);
+    this.grow(s, () => this.open());
     const read = () => [...box.querySelectorAll('.ar-cond')].map((r, i) => ({ field: r.querySelector('.ar-value').dataset.field || 'any', value: r.querySelector('.ar-value').value.trim(), ...(i ? { join: r.querySelector('.ar-join').dataset.j } : {}) }));
     // What the rule means, in words, and how many books on the shelf it matches now
     let timer, seq = 0;

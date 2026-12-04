@@ -174,9 +174,7 @@ function fitShelf() {
   grid.style.setProperty('--ar', (wide / (cw * 1.5)).toFixed(4));
   grid.style.setProperty('--rg', rg + 'px');
   grid.style.setProperty('--cf', (cw / 10.5).toFixed(2) + 'px');     // cover lettering scales with the cover
-  // Push the fourth row just past the bottom of the screen
-  const row3End = top + 3 * rowH + 2 * rg;
-  grid.style.setProperty('--tail', Math.max(0, innerHeight - row3End - rg + 2) + 'px');
+  // (No extra space after the third row any more: it showed as a gap in the middle of the shelf)
 }
 addEventListener('resize', () => { fitShelf(); const g = document.getElementById('grid'); if (g) { layoutWall(g); fitTitles(g); } });
 document.fonts?.ready.then(() => { const g = document.getElementById('grid'); if (g) fitTitles(g); });
@@ -899,7 +897,12 @@ const Library = {
     this.renderModeBtn();
     requestAnimationFrame(() => { fitShelf(); fitTitles(grid); });
     // By folder: this level's folders come first, as tiles (a 2×2 of covers from everything inside)
-    const tiles = byFolder && !this.query && !filterCount(this.flt) && (this.filter === 'all' || cur) ? this.children(cur).map(f => {
+    // 最近添加: a folder stands where its newest book (first added to the shelf, never later moves,
+    // updates or the folder's own making) would stand, among the books; other sorts keep folders first
+    const { def: sdef, rev: srev } = shelfSort(), byAdded = sdef.key === 'added';
+    const newest = f => { const ids = this.under(f.id); return Math.max(0, ...this.books.filter(b => ids.has(b.folderId)).map(b => b.addedAt || 0)); };
+    const folders = byFolder && !this.query && !filterCount(this.flt) && (this.filter === 'all' || cur) ? this.children(cur) : [];
+    const tileOf = f => {
       const ids = this.under(f.id), n = this.countIn(f.id), subs = this.children(f.id).length;
       const covers = sortBooks(this.books.filter(b => ids.has(b.folderId))).slice(0, 4);
       return `
@@ -907,9 +910,11 @@ const Library = {
           <div class="card-cover"><div class="cover fold-box"><div class="fold-grid">${covers.map(b => jacket(b, 'fold-j')).join('')}</div><span class="fold-n">${n} 本</span>${this.books.some(b => b.isNew && ids.has(b.folderId)) ? '<span class="fold-new">新</span>' : ''}</div></div>
           <div class="card-info"><div class="t">${esc(f.name)}</div><div class="s">${subs ? `${subs} 个文件夹 · ` : ''}${n} 本</div></div>
         </div>`;
-    }).join('') : '';
+    };
+    const tiles = byAdded ? '' : folders.map(tileOf).join('');
+    const mixed = byAdded && folders.length;
     if (this.query && this.searchMode !== 'books' && this.books.length) return this.renderFind(grid);
-    if (!this.books.length || (!list.length && !tiles && this.filter === 'all')) {
+    if (!this.books.length || (!list.length && !tiles && !mixed && this.filter === 'all')) {
       grid.innerHTML = `
         <div class="empty">
           <div class="empty-art"><span></span><span></span><span></span></div>
@@ -921,8 +926,8 @@ const Library = {
       return;
     }
     if (!list.length && this.query) { grid.innerHTML = `<div class="empty small"><p class="empty-sub">没有找到「${esc(this.query)}」</p></div>`; return; }
-    if (!list.length && !tiles) { grid.innerHTML = `<div class="empty small"><p class="empty-sub">${cur && this.children(cur).length ? '书都在上面的文件夹里' : '这里还没有书'}</p></div>`; return; }
-    grid.innerHTML = tiles + list.map((b, i) => {
+    if (!list.length && !tiles && !mixed) { grid.innerHTML = `<div class="empty small"><p class="empty-sub">${cur && this.children(cur).length ? '书都在上面的文件夹里' : '这里还没有书'}</p></div>`; return; }
+    const bookHTML = (b, i) => {
       if (b.t2s) b = { ...b, title: toSimplified(b.title) };     // traditional books shown in simplified
       const st = statusOf(b), pct = b.progress?.pct || 0;
       const sub = st === 'done' ? (b.reads ? `读完 ${b.reads} 遍` : '读完') : st === 'reading' ? Math.max(1, Math.round(pct)) + '%' : '未读';
@@ -941,7 +946,15 @@ const Library = {
             ${mode === 'shelf' ? '' : cardExtra(b, i, st, pct)}
           </div>
         </div>`;
-    }).join('');
+    };
+    if (!mixed) grid.innerHTML = tiles + list.map(bookHTML).join('');
+    else {
+      // pinned books stay first; then folders and books together, newest first (or oldest, reversed)
+
+      const items = [...folders.map(f => ({ t: newest(f), html: tileOf(f) })), ...list.map((b, i) => ({ t: b.addedAt || 0, pin: !!b.pinned, html: bookHTML(b, i) }))];
+      items.sort((x, y) => (y.pin || 0) - (x.pin || 0) || (srev ? x.t - y.t : y.t - x.t));
+      grid.innerHTML = items.map(x => x.html).join('');
+    }
     if (mode === 'wall') layoutWall(grid);
     fitTitles(grid);
     this.updateSelectBar();

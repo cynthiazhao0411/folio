@@ -112,6 +112,7 @@ export function parseComments(doc, authors = []) {
 export async function fetchComments(site, id, authors) {
   const url = k => `${site}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
   const first = await getDoc(url(1));
+  authors ||= [...first.doc.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
   const pages = Math.min(15, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')]
     .map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
   const list = parseComments(first.doc, authors);
@@ -276,7 +277,7 @@ export async function autoCheck(force, until = Infinity) {
         await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
         cm[w] = Date.now(); cmNew++;
         log(`  ${w}: no new chapter; ${cl.length} comments`);
-      } catch (e) { log(`  ${w}: no new chapter; comments not read this time (${e.message})`); }
+      } catch (e) { log(`  ${w}: no new chapter; comments not read this time (${e.message}); owed`); await owe(w, b.s); }
       await sleep(GAP);
     } else log(`  ${w}: no new chapter`);
     round.done.push(w);
@@ -304,6 +305,45 @@ export async function autoCheck(force, until = Infinity) {
   }
   await put('fetch/auto-state.json', JSON.stringify(res), 'fetch: auto check');
   return res;
+}
+
+// ---------- comments still owed ----------
+// A work's comments that the busy site refused (after the work arrived, or at the daily re-read) are
+// owed: fetch/comments-owed.json { <work>: { s, tries, since } }. Every run, once its works and checks
+// are done, tries them again with pauses, like works, until they are had.
+async function owe(w, site) {
+  try { await updateJson('fetch/comments-owed.json', o => ({ ...(o || {}), [w]: { s: site, tries: o?.[w]?.tries || 0, since: o?.[w]?.since || Date.now() } }), 'fetch: comments owed ' + w); }
+  catch (e) { log('comments owed not saved:', e.message); }
+}
+export async function owedComments(until = Infinity) {
+  const owed = JSON.parse(await readText('fetch/comments-owed.json') || '{}');
+  const ids = Object.keys(owed);
+  if (!ids.length) return 0;
+  log(`comments owed: ${ids.length}`);
+  let left = ids.length;
+  for (const w of ids) {
+    if (Date.now() > until) break;
+    const { s: site } = owed[w];
+    let got = null;
+    for (let k = 0; k < 3 && !got && Date.now() < until; k++) {
+      try { got = await fetchComments(site, w); }
+      catch (e) { if (!(e instanceof Miss) || !e.later) { log(`  ${w}: ${e.message} — given up`); got = 'gone'; break; } await sleep(BACKOFF * 1000 * (k + 1)); }
+    }
+    if (Array.isArray(got)) {
+      await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: got }), 'inbox: comments ' + w);
+      log(`  ${w}: ${got.length} comments (owed since ${new Date(owed[w].since).toISOString().slice(0, 16)})`);
+    } else if (!got) log(`  ${w}: still busy; next run`);
+    await updateJson('fetch/comments-owed.json', o => {
+      if (!o?.[w]) return undefined;
+      if (got) { const { [w]: _, ...rest } = o; return rest; }
+      const tries = (o[w].tries || 0) + 1;
+      if (tries >= 40) { const { [w]: _, ...rest } = o; log(`  ${w}: comments given up after 40 runs`); return rest; }
+      return { ...o, [w]: { ...o[w], tries } };
+    }, 'fetch: comments owed');
+    if (got) left--;
+    await sleep(GAP);
+  }
+  return left;
 }
 
 // ---------- 补收评论: the comments of every work on the shelf, once (asked for in Folio) ----------
@@ -450,6 +490,7 @@ export async function run() {
         readAt = 0; continue;                                          // serials it found: collected in this run too
       }
       if (roundLeft) return relay(0, '自动追更 goes on');
+      try { await owedComments(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('comments owed failed:', e.message); }
       let job = null;
       try { job = await backfill(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('补收评论 failed:', e.message); }
       if (job && !job.finished) return relay(0, '补收评论 goes on');
@@ -479,7 +520,7 @@ export async function run() {
         const list = await fetchComments(t.site, w, work.authors);
         await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list }), 'inbox: comments ' + w);
         log(`work ${w}: ${list.length} comments`);
-      } catch (e) { log(`work ${w}: comments not had (${e.message})`); }
+      } catch (e) { log(`work ${w}: comments not had (${e.message}); owed, tried again later`); await owe(w, t.site); }
     } catch (e) {
       if (!(e instanceof Miss)) throw e;                  // the repository itself failed: stop; the next run goes on
       if (!e.later || (e.message.startsWith('打开失败') && s.tries >= 8)) {
