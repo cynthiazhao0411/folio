@@ -405,6 +405,47 @@ jobs:
             return left;
           }
 
+          // ---------- finished works, once a week ----------
+          // A finished work is not looked at by 自动追更, but an extra chapter (番外) can still come, and its
+          // comments go on. So each week every finished work on the shelf is looked at once, a few per run:
+          // more chapters → collected like a serial's; its comments read again (refused → owed).
+          // Kept in fetch/finished-state.json { <work>: last time looked at }.
+          const WEEK = 7 * 864e5, PER_RUN = 5;
+          export async function finishedWeekly(until = Infinity) {
+            const seen = JSON.parse(await readText('fetch/finished-state.json') || '{}');
+            const shelf = JSON.parse(await readText('inbox/library.json') || '[]').filter(b => b && b.done && b.s && b.w);
+            const due = shelf.filter(b => Date.now() - (seen[b.w] || 0) > WEEK).sort((a, b) => (seen[a.w] || 0) - (seen[b.w] || 0)).slice(0, PER_RUN);
+            if (!due.length) return 0;
+            log(`finished works: looking at ${due.length} (${shelf.filter(b => Date.now() - (seen[b.w] || 0) > WEEK).length} due this week)`);
+            const found = [];
+            for (const b of due) {
+              if (Date.now() > until) break;
+              const w = String(b.w);
+              let doc;
+              try { doc = (await getDoc(`${b.s}/works/${w}?view_adult=true`)).doc; }
+              catch (e) { log(`  ${w}: ${e.message}; next run`); if (!(e instanceof Miss) || !e.later) seen[w] = Date.now(); await sleep(GAP); continue; }
+              const n = chaptersOf(doc);
+              if (n > (b.c || 0)) { found.push({ w, t: b.t || '', s: b.s, c: b.c, n }); log(`  ${w}: ${b.c} → ${n} chapters (番外?)`); }
+              await sleep(GAP);
+              try {
+                const authors = [...doc.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+                const cl = await fetchComments(b.s, w, authors);
+                await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
+                log(`  ${w}: ${cl.length} comments`);
+              } catch (e) { log(`  ${w}: comments refused (${e.message}); owed`); await owe(w, b.s); }
+              seen[w] = Date.now();
+              await sleep(GAP);
+            }
+            for (const site of new Set(found.map(f => f.s))) {
+              const mine = found.filter(f => f.s === site), at = Date.now();
+              const t = { id: 'auto' + at + '-' + Math.random().toString(36).slice(2, 6), at, site, from: 'auto', auto: true,
+                ids: mine.map(f => f.w), gains: Object.fromEntries(mine.map(f => [f.w, f.n - (f.c || 0)])) };
+              await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id);
+            }
+            await updateJson('fetch/finished-state.json', o => ({ ...(o || {}), ...seen }), 'fetch: finished works looked at');
+            return found.length;
+          }
+
           // ---------- 补收评论: the comments of every work on the shelf, once (asked for in Folio) ----------
           // Folio leaves fetch/comments-all.json ({ asked }); every run, after its tasks and 自动追更, reads the
           // comments of a few more works, slowly, keeping its place in that file ({ done, tries, finished })
@@ -516,7 +557,7 @@ jobs:
               if (t) { await put(taskPath(t.id), JSON.stringify(t), 'fetch: ' + t.id); log(`task ${t.id}: ${t.ids.length} works`); }
               else log('No work addresses found in WORKS (all from one site): nothing added.');
             }
-            let checked = false, roundLeft = false;
+            let checked = false, roundLeft = false, weeklyDone = false;
             const shelf = new Set(JSON.parse(await readText('inbox/library.json') || '[]').map(b => String(b.w)));
             let fetched = 0, tasks = [], readAt = 0;
             for (;;) {
@@ -550,6 +591,9 @@ jobs:
                 }
                 if (roundLeft) return relay(0, '自动追更 goes on');
                 try { await owedComments(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('comments owed failed:', e.message); }
+                let extra = 0;
+                if (!weeklyDone) try { weeklyDone = true; extra = await finishedWeekly(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('finished works check failed:', e.message); }
+                if (extra) { readAt = 0; continue; }                // a 番外 found: collected in this run too
                 let job = null;
                 try { job = await backfill(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('补收评论 failed:', e.message); }
                 if (job && !job.finished) return relay(0, '补收评论 goes on');

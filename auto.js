@@ -180,19 +180,14 @@ const AutoRules = {
     };
   },
   // A rule: one or more conditions (all must be met), then the folder and / or tags
-  // Pull the grip up, or tap it: the form fills the screen; pull it down from the top to close
+  // Two heights (Sheet.detents), like the comments: pull the grip / title up for full screen and down
+  // for half; full screen has ‹ 返回 at the top left (the form goes back to the list, unsaved)
   grow(s, back) {
-    const grip = s.card.querySelector('.sheet-grip'), modal = s.root;
-    // Full screen: a bar with ‹ 返回 at the top left (the form goes back to the list, unsaved)
+    const grip = s.card.querySelector('.sheet-grip');
     const title = s.card.querySelector('.pk-title')?.firstChild?.textContent?.trim() || '';
     grip.insertAdjacentHTML('afterend', `<div class="cm-bar ar-bar"><button class="cm-back" aria-label="返回">‹ 返回</button><b>${esc(title)}</b><span></span></div>`);
     s.card.querySelector('.ar-bar .cm-back').onclick = async () => { await s.close(); if (back) back(); };
-    const full = () => { if (!modal.classList.contains('ar-full')) { s.card.style.transform = ''; modal.classList.add('ar-full'); } };
-    let y0 = null, moved = false;
-    grip.addEventListener('pointerdown', e => { y0 = e.clientY; moved = false; try { grip.setPointerCapture(e.pointerId); } catch {} });
-    grip.addEventListener('pointermove', e => { if (y0 === null) return; const up = y0 - e.clientY; if (up > 6) moved = true; if (up > 40) { y0 = null; full(); } });
-    grip.addEventListener('pointerup', () => { if (y0 !== null && !moved) full(); y0 = null; });
-    grip.addEventListener('pointercancel', () => { y0 = null; });
+    Sheet.detents(s, { fullClass: 'ar-full' });
   },
   async edit(old) {
     const metas = (await DB.allMeta()).filter(m => !m.trashedAt);

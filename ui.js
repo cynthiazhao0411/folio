@@ -95,6 +95,82 @@ const Sheet = {
     modal._closing = false;
   },
 
+  // A sheet with two heights, like the phone's own: it opens at its natural height (half), and the
+  // grip, the title, or the list when it is at its top follow the finger. Let go above the middle it
+  // settles full screen, below it back to half; pulled well under half (or flicked down) it closes.
+  // Full screen keeps the grip, and shows the bar with ‹ 返回 (fullClass is what the CSS knows it by).
+  detents(s, { fullClass = 'sheet-full', head = '.pk-title' } = {}) {
+    const modal = s.root, card = s.card;
+    card.dataset.detents = '1';
+    const EASE = 'cubic-bezier(.2,.8,.2,1)';
+    let half = 0, state = 'half';
+    const fullH = () => modal.getBoundingClientRect().height;
+    const now = () => card.getBoundingClientRect().height;
+    const set = (h, anim) => {
+      card.style.transition = anim ? `height .34s ${EASE}, border-radius .34s ${EASE}` : 'none';
+      card.style.maxHeight = 'none';
+      card.style.height = h + 'px';
+    };
+    const settle = to => {
+      if (!half) half = now();
+      state = to;
+      modal.classList.toggle(fullClass, to === 'full');
+      set(to === 'full' ? fullH() : half, true);
+    };
+    s.full = () => settle('full');
+    s.half = () => settle('half');
+    // Drags: from the grip / title always; from the list only when it is at its top (going down) or
+    // while the sheet is at half (going up: the sheet grows first, then the list scrolls)
+    let y0 = null, t0 = 0, h0 = 0, mode = null, lastY = 0, lastT = 0, vy = 0, fromHead = false, sc = null, dragged = 0;
+    const start = (y, target) => {
+      if (target.closest('input, textarea, select, button:not(.sheet-grip)') && !target.closest('.sheet-grip')) return;
+      if (!half) half = now();
+      fromHead = !!target.closest('.sheet-grip, ' + head + ', .cm-bar');
+      sc = target.closest('.sheet-scroll');
+      y0 = lastY = y; t0 = lastT = performance.now(); h0 = now(); mode = null; vy = 0;
+    };
+    const move = (y, e) => {
+      if (y0 === null) return;
+      const d = y - y0;
+      if (!mode) {
+        if (Math.abs(d) < 6) return;
+        const top = !sc || sc.scrollTop <= 0;
+        mode = fromHead || (d > 0 && top) || (d < 0 && state === 'half' && !fromHead && top) ? 'sheet' : 'scroll';
+        if (d < 0 && state === 'half' && sc && !fromHead) mode = 'sheet';
+        if (mode === 'sheet') card.style.transition = 'none';
+      }
+      if (mode !== 'sheet') return;
+      dragged = performance.now();
+      e?.cancelable && e.preventDefault();
+      const t = performance.now();
+      vy = (y - lastY) / Math.max(1, t - lastT); lastY = y; lastT = t;
+      let h = h0 - d;
+      const max = fullH();
+      if (h > max) h = max + (h - max) * 0.2;                 // a little give past full
+      set(Math.max(60, h), false);
+    };
+    const end = () => {
+      if (y0 === null) return;
+      const was = mode; y0 = null; mode = null;
+      if (was !== 'sheet') return;
+      const h = now(), max = fullH();
+      if ((h < half - 90 && vy >= -0.2) || (vy > 1.1 && state === 'half')) { card.style.transition = ''; s.close(); return; }
+      if (vy < -0.5) return settle('full');
+      if (vy > 0.5) return settle('half');
+      settle(h > (half + max) / 2 ? 'full' : 'half');
+    };
+    card.addEventListener('touchstart', e => start(e.touches[0].clientY, e.target), { passive: true });
+    card.addEventListener('touchmove', e => move(e.touches[0].clientY, e), { passive: false });
+    card.addEventListener('touchend', end);
+    card.addEventListener('touchcancel', end);
+    // a mouse on the grip / title (computer)
+    card.addEventListener('mousedown', e => { if (e.target.closest('.sheet-grip, ' + head)) { start(e.clientY, e.target); fromHead = true; } });
+    addEventListener('mousemove', e => { if (y0 !== null && fromHead) move(e.clientY, e); });
+    addEventListener('mouseup', () => { if (y0 !== null && fromHead) end(); });
+    // a tap on the grip: switch between the two
+    card.querySelector('.sheet-grip')?.addEventListener('click', () => { if (performance.now() - dragged > 400) settle(state === 'full' ? 'half' : 'full'); });
+  },
+
   bind(modal, card) {
     modal._bound = true;
     modal.addEventListener('click', e => { if (e.target === modal) this.close(modal); });
@@ -106,6 +182,7 @@ const Sheet = {
     const tall = card.classList.contains('tall');
     const fullH = () => card._fullH || card.parentElement.clientHeight;   // the CSS height (measured while no height is set)
     card.addEventListener('touchstart', e => {
+      if (card.dataset.detents) { y0 = null; return; }   // Sheet.detents moves this sheet itself
       scroller = card.querySelector('.sheet-scroll:not(.hidden)');
       onHead = !scroller || !scroller.contains(e.target);
       const atTop = !scroller || scroller.scrollTop <= 0;
