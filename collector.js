@@ -273,18 +273,31 @@
     }
     return out;
   }
-  // A work's comments, read from its comments pages and left in the inbox (inbox/cm-<id>.json)
-  async function commentsOf(id, maxPages, authors) {
+  // A work's comments, read from all its comments pages (the newest are on the last ones) and left in
+  // the inbox (inbox/cm-<id>.json). A page the busy site refuses is waited for and asked again, so the
+  // pages already read are kept; only after several refusals of one page is the reading given up.
+  async function commentsOf(id, authors) {
     // A page of the site that does not load (the connection dropped, often when the site is busy) is
     // tried again like a busy reply; only GitHub not answering means this site blocks sending
     const getDoc = url => siteDoc(url).catch(e => { throw e?.name === 'TypeError' ? new Error('打开失败 网络') : e; });
     const url = k => `${location.origin}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
-    const first = await getDoc(url(1));
-    if (/^\s*Retry later\s*$/i.test(first.html.slice(0, 400).replace(/<[^>]+>/g, ''))) throw new Error('打开失败 429');
-    authors ||= [...first.doc.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-    const pages = Math.min(maxPages, Math.max(1, ...[...first.doc.querySelectorAll('a[href*="show_comments"]')].map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
-    const list = parseComments(first.doc, authors);
-    for (let k = 2; k <= pages; k++) { await sleep(1200); list.push(...parseComments((await getDoc(url(k))).doc, authors)); }
+    const get = async k => {
+      for (let n = 0; ; n++) {
+        try {
+          const d = await getDoc(url(k));
+          if (/^\s*Retry later\s*$/i.test(d.html.slice(0, 400).replace(/<[^>]+>/g, ''))) throw new Error('打开失败 429');
+          return d.doc;
+        } catch (e) {
+          if (!/429|50\d|网络/.test(e?.message || '') || n >= 4) throw e;
+          await sleep(15000 * (n + 1));
+        }
+      }
+    };
+    const first = await get(1);
+    authors ||= [...first.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
+    const pages = Math.min(200, Math.max(1, ...[...first.querySelectorAll('a[href*="show_comments"]')].map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
+    const list = parseComments(first, authors);
+    for (let k = 2; k <= pages; k++) { await sleep(1200); list.push(...parseComments(await get(k), authors)); }
     const seen = new Set();
     const text = JSON.stringify({ w: String(id), at: Date.now(), list: list.filter(c => !seen.has(c.id) && seen.add(c.id)) });
     const path = `/contents/inbox/cm-${id}.json`, body = { message: 'inbox: comments ' + id, branch: CFG.branch, content: utf8b64(text) };
@@ -292,12 +305,29 @@
     catch (e) { if (e.status !== 422) throw e; body.sha = (await api('GET', null, path + '?ref=' + CFG.branch)).sha; await api('PUT', body, path); }
     return JSON.parse(text).list.length;
   }
+  // A work that just arrived is watched for a week by the background (fetch/comments-owed.json, the
+  // same as fetch.mjs): its comments read again once a day; `had` = read here just now (else due now)
+  async function watchComments(id, had) {
+    const path = '/contents/fetch/comments-owed.json', now = Date.now();
+    for (let i = 0; i < 3; i++) {
+      try {
+        let o = {}, sha;
+        try { const f = await api('GET', null, path + '?ref=' + CFG.branch); sha = f.sha; o = JSON.parse(decodeURIComponent(escape(atob(f.content.replace(/\n/g, ''))))); } catch (e) { if (e.status !== 404) throw e; }
+        o[id] = { ...(o[id] || {}), s: location.origin, tries: 0, since: now, until: now + 7 * 864e5, next: had ? now + 22 * 3600e3 : 0 };
+        await api('PUT', { message: 'fetch: comments read ' + id, branch: CFG.branch, content: utf8b64(JSON.stringify(o)), ...(sha ? { sha } : {}) }, path);
+        return;
+      } catch (e) { if (e.status !== 409 && e.status !== 422) return; await sleep(800); }
+    }
+  }
   async function sendComments(w) {
     if (!CFG.repo || blocked || w.b64) return;
+    let had = false;
     try {
       const page = new DOMParser().parseFromString(w.html, 'text/html');
-      await commentsOf(w.id, 5, [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean));
+      await commentsOf(w.id, [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean));
+      had = true;
     } catch (e) { console.warn('comments', e); }
+    await watchComments(String(w.id), had);
   }
 
   // ---------- 补收评论: the comments of every book on the shelf, read here in the page ----------
@@ -337,7 +367,7 @@
       progress(job.done.length + job.missed.length, list.length);
       for (let k = 0; k < 4; k++) {
         say(`补收评论 ${job.done.length + job.missed.length + 1} / ${list.length}${k ? `　网站忙，等一下再试（${k}/3）` : ''}\n只收评论，不会重新收书。可以开着这一页等它收完。`);
-        try { total += await commentsOf(w, 15); job.done.push(w); break; }
+        try { total += await commentsOf(w); job.done.push(w); break; }
         catch (e) {
           // busy, or a connection that dropped (the site's page or GitHub): wait and try again
           const busy = e?.name === 'TypeError' || /429|503|502|网络/.test(e?.message || '');
