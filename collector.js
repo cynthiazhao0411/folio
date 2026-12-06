@@ -306,7 +306,7 @@
     return JSON.parse(text).list.length;
   }
   // A work that just arrived is watched for a week by the background (fetch/comments-owed.json, the
-  // same as fetch.mjs): its comments read again once a day; `had` = read here just now (else due now)
+  // same as fetch.mjs): its comments read once a day; `had` = read here just now (else due at once)
   async function watchComments(id, had) {
     const path = '/contents/fetch/comments-owed.json', now = Date.now();
     for (let i = 0; i < 3; i++) {
@@ -319,16 +319,14 @@
       } catch (e) { if (e.status !== 409 && e.status !== 422) return; await sleep(800); }
     }
   }
+  // A work collected here: its comments are left to the background (a work with thousands of them
+  // has a hundred pages; reading them here kept the work and the page waiting): due at once, then once
+  // a day for a week, a part at a time (fetch.mjs readComments)
   async function sendComments(w) {
     if (!CFG.repo || blocked || w.b64) return;
-    let had = false;
-    try {
-      const page = new DOMParser().parseFromString(w.html, 'text/html');
-      await commentsOf(w.id, [...page.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean));
-      had = true;
-    } catch (e) { console.warn('comments', e); }
-    await watchComments(String(w.id), had);
+    await watchComments(String(w.id), false);
   }
+
 
   // ---------- 补收评论: the comments of every book on the shelf, read here in the page ----------
   // Only comments: no book is collected again, nothing on the shelf changes. Its place is kept on

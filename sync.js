@@ -413,10 +413,21 @@ const Sync = {
       try {
         const c = await box.readComments(p), m = byWork.get(String(c.w));
         if (!m) continue;
-        // 新: a comment that was not there the last time (none on a book's first comments), until seen
-        const list = Array.isArray(c.list) ? c.list : [], old = await DB.getComments(m.id);
-        const had = new Set((old?.list || []).map(x => x.id)), still = new Set(list.map(x => x.id));
-        const fresh = old ? [...new Set([...(old.fresh || []).filter(id => still.has(id)), ...list.filter(x => !had.has(x.id)).map(x => x.id)])] : [];
+        // Added to the comments the book has (since v1.5.13 they come a part at a time: a work's first
+        // pages, the rest later, then its newest pages), each one replaced by its newer copy; kept in
+        // the site's order (a comment's number grows with time).
+        // 新: a comment that was not there the last time (none on a book's first comments), until seen;
+        // older comments being filled in (`fill`) are not new.
+        // A file with all of a work's comments (`whole`, and every file from before v1.5.13) replaces
+        // them, so comments the site deleted go too.
+        const got = Array.isArray(c.list) ? c.list : [], old = await DB.getComments(m.id);
+        const whole = c.whole || !('fill' in c || 'part' in c);
+        const byId = new Map(whole ? [] : (old?.list || []).map(x => [x.id, x]));
+        const had = new Set((old?.list || []).map(x => x.id)), filled = new Set(c.fill || []);
+        for (const x of got) byId.set(x.id, x);
+        const list = whole ? got : [...byId.values()].sort((a, b) => (+a.id || 0) - (+b.id || 0));
+        const still = new Set(list.map(x => x.id));
+        const fresh = old ? [...new Set([...(old.fresh || []).filter(id => still.has(id)), ...got.filter(x => !had.has(x.id) && !filled.has(x.id)).map(x => x.id)])] : [];
         await DB.putComments({ bookId: m.id, at: c.at || Date.now(), list, fresh });
         done.push(p);
       } catch (e) { console.warn('comments', p, e); }

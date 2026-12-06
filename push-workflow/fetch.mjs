@@ -108,11 +108,12 @@ export function parseComments(doc, authors = []) {
   }
   return out;
 }
-// Every page is read (a lively serial easily has more than 300 comments, and the newest are on the last
-// pages). A page the busy site refuses is waited for and asked again (pauses growing to 2 minutes), so
-// the pages already read are kept; only when `until` comes first is the whole reading given up (owed).
-const MAX_PAGES = 200;
-export async function fetchComments(site, id, authors, until = Date.now() + 5 * 60e3) {
+// Pages `from`..`to` of a work's comments (oldest first: page 1 has the first chapters' comments, the
+// last page the newest). A page the busy site refuses is waited for and asked again (pauses growing
+// to 2 minutes), so the pages already read are kept; only when `until` comes first is it given up.
+// The list returned knows how many pages the work has (`pages`) and the last one read (`last`).
+const MAX_PAGES = 400;
+export async function fetchComments(site, id, authors, until = Date.now() + 5 * 60e3, from = 1, to = MAX_PAGES) {
   const url = k => `${site}/works/${id}?show_comments=true&view_adult=true&view_full_work=true${k > 1 ? `&page=${k}` : ''}`;
   const get = async k => {
     for (let n = 0; ; n++) {
@@ -126,14 +127,46 @@ export async function fetchComments(site, id, authors, until = Date.now() + 5 * 
       }
     }
   };
-  const first = await get(1);
+  const count = doc => Math.max(1, ...[...doc.querySelectorAll('a[href*="show_comments"]')]
+    .map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1));
+  let first = await get(from), pages = Math.min(MAX_PAGES, Math.max(from, count(first)));
+  if (from > pages) { from = Math.max(1, pages - 1); first = await get(from); pages = Math.min(MAX_PAGES, Math.max(from, count(first))); }
   authors ||= [...first.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-  const pages = Math.min(MAX_PAGES, Math.max(1, ...[...first.querySelectorAll('a[href*="show_comments"]')]
-    .map(a => +((a.getAttribute('href') || '').match(/[?&]page=(\d+)/) || [])[1] || 1)));
-  const list = parseComments(first, authors);
-  for (let k = 2; k <= pages; k++) { await sleep(GAP); list.push(...parseComments(await get(k), authors)); }
-  const seen = new Set();
-  return list.filter(c => !seen.has(c.id) && seen.add(c.id));
+  const list = parseComments(first, authors), last = Math.min(pages, Math.max(from, to));
+  for (let k = from + 1; k <= last; k++) { await sleep(GAP); list.push(...parseComments(await get(k), authors)); }
+  const seen = new Set(), out = list.filter(c => !seen.has(c.id) && seen.add(c.id));
+  out.pages = pages; out.last = last;
+  return out;
+}
+
+// A work's comments, a part at a time (fetch/comments-pages.json { <work>: { pages, next } }):
+// a work read for the first time gets its first 5 pages at once (its first chapters' comments, where
+// reading starts), then 20 more pages each run until all are read; a work whose pages were all read
+// gets only its last two pages (and any new ones after them), where new comments come. What is read
+// goes into inbox/cm-<work>.json, added to what is still there; Folio adds it to the comments it has
+// (`fill`: the older comments being filled in, not counted as 新). `more`: pages are still to be read.
+const FIRST_PAGES = 5, PART_PAGES = 20;
+export async function readComments(site, w, authors, until) {
+  w = String(w);
+  const st = JSON.parse(await readText('fetch/comments-pages.json') || '{}')[w];
+  const filling = !st || st.next <= st.pages;
+  const from = !st ? 1 : filling ? st.next : Math.max(1, st.pages - 1);
+  const cl = await fetchComments(site, w, authors, until, from, from + (st ? PART_PAGES : FIRST_PAGES) - 1);
+  const next = cl.last + 1, more = next <= cl.pages;
+  // all of a work's comments read at once (`whole`): they replace the book's, as before (comments the
+  // site deleted go too); a part is added to them
+  const whole = from === 1 && !more, fill = filling && !whole ? cl.map(c => c.id) : [];
+  await updateJson(`inbox/cm-${w}.json`, o => {
+    if (whole) return { w, at: Date.now(), list: [...cl], whole: 1 };
+    const byId = new Map((o?.list || []).map(c => [c.id, c]));
+    for (const c of cl) byId.set(c.id, c);
+    const list = [...byId.values()].sort((a, b) => (+a.id || 0) - (+b.id || 0));
+    const f = [...new Set([...(o?.fill || []), ...fill])];
+    return { w, at: Date.now(), list, part: 1, ...(o?.whole ? { whole: 1 } : {}), ...(f.length ? { fill: f } : {}) };
+  }, 'inbox: comments ' + w);
+  await updateJson('fetch/comments-pages.json', o => ({ ...(o || {}), [w]: { pages: cl.pages, next } }), 'fetch: comments pages ' + w);
+  log(`  ${w}: comments pages ${from}–${cl.last} of ${cl.pages}: ${cl.length}${more ? '; the rest in later runs' : ''}`);
+  return { list: cl, more };
 }
 
 // ---------- the repository (GitHub's API, with this workflow's own token) ----------
@@ -288,10 +321,10 @@ export async function autoCheck(force, until = Infinity) {
     else if (n > 0 && doc && Date.now() - (cm[w] || 0) > 22 * 3600e3) {
       try {
         const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-        const cl = await fetchComments(b.s, w, authors);
-        await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
+        log(`  ${w}: no new chapter; its comments`);
+        const { more } = await readComments(b.s, w, authors);
         cm[w] = Date.now(); cmNew++;
-        log(`  ${w}: no new chapter; ${cl.length} comments`);
+        if (more) await owe(w, b.s, false, true);
       } catch (e) { log(`  ${w}: no new chapter; comments not read this time (${e.message}); owed`); await owe(w, b.s); }
       await sleep(GAP);
     } else log(`  ${w}: no new chapter`);
@@ -323,70 +356,62 @@ export async function autoCheck(force, until = Infinity) {
 }
 
 // ---------- comments owed, and the week after a new chapter ----------
-// fetch/comments-owed.json { <work>: { s, tries, since, until?, next? } }:
-// - a work's comments the busy site refused (after it arrived, at the daily re-read, …) are owed;
+// fetch/comments-owed.json { <work>: { s, tries, since, until?, next?, fill? } }:
 // - a work that just arrived (new or with new chapters) is watched for a week (`until`): its comments
-//   are read on the day it came and then once a day (`next`), since readers comment in the days after.
+//   are read once this run's works are done, then once a day (`next`), since readers comment in the
+//   days after; the work itself is never kept waiting for them;
+// - a work with comments pages still to be read (`fill`, see readComments) gets 20 more each run;
+// - a work's comments the busy site refused are owed.
 // Every run, once its works and checks are done, reads the ones due — the week's works first, then the
 // ones tried least. They are never given up while the site is only busy: tried again every run, and
-// while some still come in, the next run is started at once (run()); only a work that is gone or needs
-// signing in leaves the list.
-const NEXT_DAY = 22 * 3600e3, WATCH = 7 * 864e5;
-async function owe(w, site, watch) {
+// while new comments still come in, the next run is started at once (run()); pages being filled in
+// wait for the schedule (every 2 hours), slowly. Only a work that is gone or needs signing in leaves.
+const NEXT_DAY = 22 * 3600e3, WATCH = 7 * 864e5, FILL_GAP = 90 * 60e3;
+async function owe(w, site, watch, fill) {
   const now = Date.now();
   try {
     await updateJson('fetch/comments-owed.json', o => {
       const was = o?.[w] || {};
-      return { ...(o || {}), [w]: { ...was, s: site, tries: watch ? 0 : was.tries || 0, since: watch ? now : was.since || now,
-        ...(watch ? { until: now + WATCH } : {}), next: 0 } };
+      return { ...(o || {}), [w]: { ...was, s: site, tries: watch || fill ? 0 : was.tries || 0, since: watch ? now : was.since || now,
+        ...(watch ? { until: now + WATCH } : {}), ...(fill ? { fill: 1 } : {}), next: fill && !watch ? now + FILL_GAP : 0 } };
     }, 'fetch: comments owed ' + w);
   } catch (e) { log('comments owed not saved:', e.message); }
-}
-// A work's comments were just read: in its week, read again tomorrow; otherwise nothing is owed
-async function read(w, site, watch) {
-  const now = Date.now();
-  try {
-    await updateJson('fetch/comments-owed.json', o => {
-      const e = o?.[w], until = watch ? now + WATCH : e?.until || 0;
-      if (until <= now) { if (!e) return undefined; const { [w]: _, ...rest } = o; return rest; }
-      return { ...(o || {}), [w]: { ...(e || {}), s: site, tries: 0, since: watch ? now : e?.since || now, until, next: now + NEXT_DAY } };
-    }, 'fetch: comments read ' + w);
-  } catch (e) { log('comments watch not saved:', e.message); }
 }
 export async function owedComments(until = Infinity) {
   const owed = JSON.parse(await readText('fetch/comments-owed.json') || '{}'), now = Date.now();
   const inWeek = e => (e.until || 0) > now;
   const ids = Object.keys(owed).filter(w => !owed[w].next || owed[w].next <= now)
-    .sort((a, b) => inWeek(owed[b]) - inWeek(owed[a]) || (owed[a].tries || 0) - (owed[b].tries || 0) || (owed[a].since || 0) - (owed[b].since || 0));
+    .sort((a, b) => inWeek(owed[b]) - inWeek(owed[a]) || !!owed[a].fill - !!owed[b].fill || (owed[a].tries || 0) - (owed[b].tries || 0) || (owed[a].since || 0) - (owed[b].since || 0));
   if (!ids.length) return { left: 0, got: 0 };
   log(`comments due: ${ids.length} (${ids.filter(w => inWeek(owed[w])).length} in the week after a new chapter)`);
-  let left = ids.length, got = 0;
+  let left = ids.length, got = 0;     // left: refused (or not reached); got: read in full
   for (const w of ids) {
     if (Date.now() > until) break;
     const { s: site } = owed[w];
-    let cl = null;
-    try { cl = await fetchComments(site, w, undefined, Math.min(until, Date.now() + 10 * 60e3)); }
+    let r = null;
+    try { r = await readComments(site, w, undefined, Math.min(until, Date.now() + 10 * 60e3)); }
     catch (e) {
-      if (!(e instanceof Miss) || !e.later) { log(`  ${w}: ${e.message} — no longer read`); cl = 'gone'; }
+      if (!(e instanceof Miss)) throw e;
+      if (!e.later) { log(`  ${w}: ${e.message} — no longer read`); r = 'gone'; }
       else log(`  ${w}: still busy (${e.message}); next run`);
     }
-    if (Array.isArray(cl)) {
-      await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
-      log(`  ${w}: ${cl.length} comments${inWeek(owed[w]) ? ` (in its week, until ${new Date(owed[w].until).toISOString().slice(0, 10)})` : ''}`);
-      got++;
+    if (r && r !== 'gone') {
+      if (inWeek(owed[w])) log(`  ${w}: in its week, until ${new Date(owed[w].until).toISOString().slice(0, 10)}`);
+      if (!r.more) got++;
       try { await updateJson('fetch/auto-state.json', o => o ? { ...o, cm: { ...(o.cm || {}), [w]: Date.now() } } : undefined, 'fetch: auto check'); } catch { /* not needed */ }
     }
     await updateJson('fetch/comments-owed.json', o => {
       const e = o?.[w];
       if (!e) return undefined;
-      if (cl === 'gone') { const { [w]: _, ...rest } = o; return rest; }
-      if (cl) {
-        if ((e.until || 0) <= Date.now()) { const { [w]: _, ...rest } = o; return rest; }
-        return { ...o, [w]: { ...e, tries: 0, next: Date.now() + NEXT_DAY } };
-      }
-      return { ...o, [w]: { ...e, tries: (e.tries || 0) + 1, next: 0 } };    // never given up
+      const { [w]: _, ...rest } = o;
+      if (r === 'gone') return rest;
+      if (!r) return { ...o, [w]: { ...e, tries: (e.tries || 0) + 1, next: 0 } };    // never given up
+      if (r.more) return { ...o, [w]: { ...e, tries: 0, fill: 1, next: Date.now() + FILL_GAP } };   // the rest in later runs
+      const { fill: __, ...done } = e;
+      if ((e.until || 0) <= Date.now()) return rest;
+      return { ...o, [w]: { ...done, tries: 0, next: Date.now() + NEXT_DAY } };
     }, 'fetch: comments owed');
-    if (cl) left--;
+    if (r) left--;
     await sleep(GAP);
   }
   return { left, got };
@@ -423,10 +448,10 @@ export async function finishedWeekly(until = Infinity) {
     await sleep(GAP);
     try {
       const authors = [...doc.querySelectorAll('.preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-      const cl = await fetchComments(b.s, w, authors);
-      await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
-      if (Date.now() - newestComment(cl) < WEEK) lively[w] = 1; else delete lively[w];
-      log(`  ${w}: ${cl.length} comments${lively[w] ? ' (still lively: every day)' : ''}`);
+      const { list: cl, more } = await readComments(b.s, w, authors);
+      if (more) await owe(w, b.s, false, true);
+      else if (Date.now() - newestComment(cl) < WEEK) lively[w] = 1; else delete lively[w];
+      if (lively[w]) log(`  ${w}: still lively: every day`);
     } catch (e) { log(`  ${w}: comments refused (${e.message}); owed`); await owe(w, b.s); }
     seen[w] = Date.now();
     await sleep(GAP);
@@ -469,10 +494,9 @@ export async function backfill(until = Infinity) {
       const doc = (await getDoc(`${b.s}/works/${w}?view_adult=true`)).doc;
       await sleep(GAP);
       const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
-      const cl = await fetchComments(b.s, w, authors);
-      await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list: cl }), 'inbox: comments ' + w);
+      const { more } = await readComments(b.s, w, authors);
+      if (more) await owe(w, b.s, false, true);
       job.done.push(w);
-      log(`  ${w}: ${cl.length} comments`);
     } catch (e) {
       job.tries[w] = (job.tries[w] || 0) + 1;
       log(`  ${w}: not this time (${e.message}, ${job.tries[w]}/5)`);
@@ -617,14 +641,9 @@ export async function run() {
       fetched++;
       log(`work ${w}: arrived (try ${s.tries})`);
       await saveTask(t);
-      // its comments now if the site lets us (otherwise owed); then read once a day for a week
-      try {
-        await sleep(GAP);
-        const list = await fetchComments(t.site, w, work.authors);
-        await put(`inbox/cm-${w}.json`, JSON.stringify({ w, at: Date.now(), list }), 'inbox: comments ' + w);
-        log(`work ${w}: ${list.length} comments`);
-        await read(w, t.site, true);
-      } catch (e) { log(`work ${w}: comments not had (${e.message}); owed, tried again later`); await owe(w, t.site, true); }
+      // its comments come after (the work is not kept waiting for them): due at once, then once a day
+      // for a week; read once this run's works are done (owedComments)
+      await owe(w, t.site, true);
     } catch (e) {
       if (!(e instanceof Miss)) throw e;                  // the repository itself failed: stop; the next run goes on
       if (!e.later || (e.message.startsWith('打开失败') && s.tries >= 8)) {
