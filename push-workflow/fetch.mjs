@@ -22,6 +22,10 @@ const env = process.env;
 const API = (env.GITHUB_API || 'https://api.github.com') + '/repos/' + env.REPO;
 const BRANCH = env.BRANCH || 'main';
 const RUN_MS = (+env.RUN_MINUTES || 40) * 60e3;
+// Comments (all of it: after a work arrives, the daily and weekly reads, the owed queue, 补收评论) are
+// off unless COMMENTS is 'on' in folio-fetch.yml (v1.5.13: off to save the month's Actions minutes;
+// works, 自动追更 and notifications go on as before; what is owed is kept for when they are back on)
+const COMMENTS = env.COMMENTS === 'on';
 const GAP = env.GAP_MS ? +env.GAP_MS : 5000;              // pause between page loads, to be polite to the site
 const BACKOFF = env.BACKOFF_S ? +env.BACKOFF_S : 30;        // first pause after "too many requests", in seconds
 const MAX_PAUSE = 120;                                      // pauses grow to at most 2 minutes
@@ -318,7 +322,7 @@ export async function autoCheck(force, until = Infinity) {
     } else if (n > b.c) { round.found.push({ w, t: b.t || '', s: b.s, c: b.c, n }); log(`  ${w}: ${b.c} → ${n} chapters`); }
     // No new chapter: once a day its comments are read again (a work that moved on gets them when it
     // is collected), so new comments on earlier chapters show up too; finished works are not checked
-    else if (n > 0 && doc && Date.now() - (cm[w] || 0) > 22 * 3600e3) {
+    else if (COMMENTS && n > 0 && doc && Date.now() - (cm[w] || 0) > 22 * 3600e3) {
       try {
         const authors = [...doc.querySelectorAll('.preface .byline a[rel="author"], .preface .byline a')].map(a => a.textContent.trim()).filter(Boolean);
         log(`  ${w}: no new chapter; its comments`);
@@ -609,6 +613,7 @@ export async function run() {
         readAt = 0; continue;                                          // serials it found: collected in this run too
       }
       if (roundLeft) return relay(0, '自动追更 goes on');
+      if (!COMMENTS) return 'done';                         // comments off (see COMMENTS)
       let owedLeft = null;
       try { owedLeft = await owedComments(started + RUN_MS - Math.min(3 * 60e3, RUN_MS / 3)); } catch (e) { log('comments owed failed:', e.message); }
       let extra = 0;
@@ -643,7 +648,7 @@ export async function run() {
       await saveTask(t);
       // its comments come after (the work is not kept waiting for them): due at once, then once a day
       // for a week; read once this run's works are done (owedComments)
-      await owe(w, t.site, true);
+      if (COMMENTS) await owe(w, t.site, true);
     } catch (e) {
       if (!(e instanceof Miss)) throw e;                  // the repository itself failed: stop; the next run goes on
       if (!e.later || (e.message.startsWith('打开失败') && s.tries >= 8)) {

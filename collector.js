@@ -484,9 +484,12 @@
   }
   // Collect these works: in the background when possible, otherwise here in the page.
   // `counts`: chapters the site shows for each work, remembered as sent (so no update is offered twice)
+  // Until 2027-01-01 the background cannot run (the month's GitHub Actions minutes are used up, v1.5.14):
+  // works are not handed to it, the page collects them all itself (stay on the page until it is done)
+  const BACKGROUND_OFF_UNTIL = window.__folioBackgroundFrom ?? Date.parse('2027-01-01T06:00:00Z');   // (tests set the first)
   async function collect(ids, counts = {}) {
     ids = [...new Set(ids.map(String))];
-    if (CFG.repo && !blocked && ids.length) {
+    if (CFG.repo && !blocked && ids.length && Date.now() >= BACKGROUND_OFF_UNTIL) {
       buttons([]);
       say(`正在交给后台 ${ids.length} 篇…`);
       try {
