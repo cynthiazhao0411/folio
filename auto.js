@@ -126,15 +126,16 @@ const AutoRules = {
     this.conds(r).forEach((c, i) => { if (this.join(r, c, i) === 'or') gs[gs.length - 1].push(c); else gs.push([c]); });
     return gs;
   },
+  // A condition with 无 (`not`, v1.5.15) is met when the book does NOT have the word: 有 a 且 有 b 且 无 c
   async test(r, hit) {
     for (const g of this.groups(r)) {
       let any = false;
-      for (const c of g) if (await hit(c)) { any = true; break; }
+      for (const c of g) if (!!(await hit(c)) !== !!c.not) { any = true; break; }
       if (!any) return false;
     }
     return true;
   },
-  say(c) { return `${this.FIELDS[c.field || 'any'] || ''}有「${String(c.value).split(/[，,、;；]+/).map(x => x.trim()).filter(Boolean).join(' / ')}」`; },
+  say(c) { return `${this.FIELDS[c.field || 'any'] || ''}${c.not ? '无' : '有'}「${String(c.value).split(/[，,、;；]+/).map(x => x.trim()).filter(Boolean).join(' / ')}」`; },
   logic(r) {
     const gs = this.groups(r);
     return gs.map(g => g.length > 1 && gs.length > 1 ? `（${g.map(c => this.say(c)).join(' 或 ')}）` : g.map(c => this.say(c)).join(' 或 ')).join(' 且 ');
@@ -150,7 +151,7 @@ const AutoRules = {
     const s = quickSheet(`
       <div class="pk-title">自动归档<small>新书入架（包括自动追更）时，按规则放进文件夹、加标签</small></div>
       <div class="ar-scroll sheet-scroll"><div class="ar-list">${rules.map(r => `<div class="ar-rule"><span>${esc(this.describe(r))}</span><span class="ar-btns"><button data-edit="${esc(r.id)}">修改</button><button data-del="${esc(r.id)}">删除</button></span></div>`).join('') || '<p class="fp-none">还没有规则。</p>'}</div>
-        <p class="af-note">一格里可以写几个词（用逗号隔开），有其中一个就算。每个条件前面的「且 / 或」可以单独点换：「且」是这一条也要满足，「或」是和上一条有一个就行。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p></div>
+        <p class="af-note">一格里可以写几个词（用逗号隔开），有其中一个就算。每个条件前面的「且 / 或」可以单独点换：「且」是这一条也要满足，「或」是和上一条有一个就行；点「有」换成「无」，就是书里不能有这个词。每条规则对一本书只用一次：之后你手动移动这本书或去掉标签，不会被改回来。书已经在别的文件夹里时，只加标签，不移动。</p></div>
       <div class="pk-list ar-save">
         <button class="pk-row strong" data-a="add"><span>新建规则</span></button>
         ${rules.length ? '<button class="pk-row" data-a="all"><span>套用到书架上已有的书</span></button>' : ''}
@@ -194,7 +195,7 @@ const AutoRules = {
     const folderOpts = sel => `<option value="">（不移动）</option>${(Library.treeRows ? Library.treeRows() : []).map(({ f, depth }) => `<option value="${esc(f.id)}"${f.id === sel ? ' selected' : ''}>${esc('　'.repeat(depth) + f.name)}</option>`).join('')}<option value="+new">＋ 新建文件夹…</option>${sel ? `<option value="+sub">＋ 在「${esc(Library.folder(sel)?.name || '')}」里新建…</option>` : ''}`;
     // The form scrolls inside the sheet (however many conditions), with 保存 always in sight below it
     const s = quickSheet(`
-      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>写你自己的词；点「且 / 或」切换；一格里用逗号隔开也算「或」</small></div>
+      <div class="pk-title">${old ? '修改规则' : '新建规则'}<small>点「且 / 或」「有 / 无」切换；逗号隔开也算「或」</small></div>
       <div class="ar-form sheet-scroll">
         <div class="ar-conds"></div>
         <button class="ar-more">＋ 再加一个条件</button>
@@ -205,7 +206,7 @@ const AutoRules = {
       <div class="pk-list ar-save"><button class="pk-row strong" data-a="save"><span>保存规则</span></button></div>`, 'ar-sheet ar-edit');
     const box = s.card.querySelector('.ar-conds'), logicEl = s.card.querySelector('.ar-logic');
     this.grow(s, () => this.open());
-    const read = () => [...box.querySelectorAll('.ar-cond')].map((r, i) => ({ field: r.querySelector('.ar-value').dataset.field || 'any', value: r.querySelector('.ar-value').value.trim(), ...(i ? { join: r.querySelector('.ar-join').dataset.j } : {}) }));
+    const read = () => [...box.querySelectorAll('.ar-cond')].map((r, i) => ({ field: r.querySelector('.ar-value').dataset.field || 'any', value: r.querySelector('.ar-value').value.trim(), ...(i ? { join: r.querySelector('.ar-join').dataset.j } : {}), ...(r.querySelector('.ar-not').dataset.n === '1' ? { not: true } : {}) }));
     // What the rule means, in words, and how many books on the shelf it matches now
     let timer, seq = 0;
     const preview = () => {
@@ -231,7 +232,7 @@ const AutoRules = {
       const j = c.join || (old?.mode === 'any' ? 'or' : 'and');
       row.className = 'ar-cond';
       // Only your own words: no list of names to pick from, nothing filled in for you
-      row.innerHTML = `${first ? '<span class="ar-when">书里有</span>' : `<button class="ar-when ar-join" data-j="${j}">${j === 'or' ? '或' : '且'}</button>`}<input class="ar-value" data-field="${esc(c.field || 'any')}" placeholder="${c.field && c.field !== 'any' ? this.HINT[c.field] : '你要找的词'}" value="${esc(c.value)}" autocomplete="off" autocapitalize="off"><button class="ar-x" aria-label="去掉这个条件">×</button>`;
+      row.innerHTML = `${first ? '<span class="ar-when">书里</span>' : `<button class="ar-when ar-join" data-j="${j}">${j === 'or' ? '或' : '且'}</button>`}<button class="ar-not${c.not ? ' on' : ''}" data-n="${c.not ? 1 : 0}" aria-label="有或无">${c.not ? '无' : '有'}</button><input class="ar-value" data-field="${esc(c.field || 'any')}" placeholder="${c.field && c.field !== 'any' ? this.HINT[c.field] : '你要找的词'}" value="${esc(c.value)}" autocomplete="off" autocapitalize="off"><button class="ar-x" aria-label="去掉这个条件">×</button>`;
       box.appendChild(row);
       const inp = row.querySelector('.ar-value');
       inp.oninput = preview;
@@ -239,13 +240,21 @@ const AutoRules = {
         if (box.children.length < 2) { inp.value = ''; preview(); return; }
         row.remove();
         const head = box.querySelector('.ar-cond .ar-when');
-        if (head?.classList.contains('ar-join')) head.outerHTML = '<span class="ar-when">当书的</span>';
+        if (head?.classList.contains('ar-join')) head.outerHTML = '<span class="ar-when">书里</span>';
         preview();
       };
       return row;
     };
     // Each 且 / 或 is its own: tap one to switch just that one
     box.addEventListener('click', e => {
+      const n = e.target.closest('.ar-not');
+      if (n) {                                          // 有 ⇄ 无: this condition's word must (not) be in the book
+        n.dataset.n = n.dataset.n === '1' ? '0' : '1';
+        n.textContent = n.dataset.n === '1' ? '无' : '有';
+        n.classList.toggle('on', n.dataset.n === '1');
+        preview();
+        return;
+      }
       const b = e.target.closest('.ar-join');
       if (!b) return;
       b.dataset.j = b.dataset.j === 'or' ? 'and' : 'or';

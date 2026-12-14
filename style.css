@@ -1640,3 +1640,9 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .cm-sheet { display: flex; flex-direction: column; }
 .cm-sheet .cm-list.sheet-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
 .sheet-card[data-detents] .sheet-grip { flex: none; }
+
+/* v1.5.15 自动归档: each condition is 有 or 无 */
+.ar-cond { grid-template-columns: auto auto 1fr auto !important; }
+.ar-not { border: 1px solid var(--line); background: none; border-radius: 999px; padding: .15em .55em; color: var(--fg); font: inherit; font-size: .9em; cursor: pointer; }
+.ar-not.on { color: #b23a2a; border-color: color-mix(in srgb, #b23a2a 45%, transparent); background: color-mix(in srgb, #b23a2a 8%, transparent); }
+.ar-cond > .ar-when { min-width: 2.7em; text-align: center; box-sizing: border-box; }
