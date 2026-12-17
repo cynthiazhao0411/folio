@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>听书测试</title>
+<style>
+  body { font: 17px/1.6 -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); background: #f7f3ea; color: #2b2620; }
+  h1 { font-size: 22px; margin: 4px 0 6px; }
+  p.tip { color: #7a6f62; font-size: 14px; margin: 0 0 14px; }
+  .box { background: #fffdf8; border: 1px solid #e4dccd; border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+  label { display: block; font-size: 14px; color: #5c5246; margin: 6px 0 4px; }
+  select, input[type=range] { width: 100%; font-size: 16px; }
+  .modes label { display: flex; gap: 8px; align-items: flex-start; font-size: 15px; color: #2b2620; margin: 8px 0; }
+  .modes input { margin-top: 5px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  button { flex: 1; font: inherit; font-size: 16px; padding: 12px 0; border-radius: 999px; border: 0; background: #e8dfcf; color: #2b2620; }
+  button.go { background: #a0522d; color: #fff; }
+  #now { font-size: 15px; min-height: 3.2em; }
+  #now b { color: #a0522d; }
+  #sum { font-size: 15px; }
+  #sum b { color: #a0522d; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 260px; overflow: auto; color: #5c5246; }
+</style>
+</head>
+<body>
+<h1>听书测试</h1>
+<p class="tip">只用来测试：iPhone 锁屏或切到别的 App 后，手机自带语音还会不会继续读。不会改动书架和任何数据。</p>
+
+<div class="box">
+  <label>声音</label>
+  <select id="voice"></select>
+  <label>语速 <span id="rateV">1.0</span></label>
+  <input id="rate" type="range" min="0.6" max="1.6" step="0.1" value="1">
+  <div class="modes">
+    <label><input type="radio" name="mode" value="plain" checked> <span><b>方式 A</b>：只用自带语音</span></label>
+    <label><input type="radio" name="mode" value="audio"> <span><b>方式 B</b>：自带语音 + 同时播放一段无声音频（看能不能让网页在锁屏时不被暂停）</span></label>
+  </div>
+  <div class="row">
+    <button class="go" id="start">开始读</button>
+    <button id="stop">停止</button>
+  </div>
+</div>
+
+<div class="box" id="now">还没开始。</div>
+<div class="box" id="sum">读完后这里会显示：锁屏 / 切走期间读了几段。</div>
+<div class="box"><div id="log"></div><div class="row"><button id="clear">清空记录</button></div></div>
+
+<script>
+// 测试用正文：每段开头报段号，听到哪段停就知道读到哪里
+const PARTS = [];
+const LINES = [
+  '窗外的雨下了一整夜，清晨的时候才慢慢停下来。',
+  '她把书合上，听见楼下有人在扫落叶，扫帚擦过石板，一下一下，很有耐心。',
+  '桌上的茶已经凉了，杯沿上还留着一圈淡淡的水痕。',
+  '远处传来电车的铃声，像是有人在很远的地方，轻轻叫了一声她的名字。',
+  '她想，等天再亮一点，就出门去买面包，顺便看看河边的树叶有没有全黄。'
+];
+for (let i = 1; i <= 60; i++) PARTS.push(`第${i}段。` + LINES[(i - 1) % LINES.length] + LINES[i % LINES.length]);
+
+const $ = id => document.getElementById(id);
+const synth = window.speechSynthesis;
+let idx = 0, running = false, audio = null, hiddenAt = 0, hiddenRead = 0, hiddenSpans = [], keepTimer = null;
+const t = () => new Date().toLocaleTimeString('zh-CN', { hour12: false });
+const log = msg => {
+  const line = `${t()}  ${msg}`;
+  $('log').textContent = line + '\n' + $('log').textContent;
+  try { const a = JSON.parse(localStorage.getItem('tts-test-log') || '[]'); a.unshift(line); localStorage.setItem('tts-test-log', JSON.stringify(a.slice(0, 400))); } catch {}
+};
+try { const old = JSON.parse(localStorage.getItem('tts-test-log') || '[]'); if (old.length) $('log').textContent = old.join('\n'); } catch {}
+
+// 声音列表（中文优先）
+function fillVoices() {
+  const vs = synth ? synth.getVoices() : [];
+  const zh = vs.filter(v => /^zh|cmn/i.test(v.lang));
+  const list = zh.length ? zh : vs;
+  const keep = $('voice').value;
+  $('voice').innerHTML = list.map(v => `<option value="${v.name}">${v.name}（${v.lang}）</option>`).join('') || '<option value="">（没有找到声音）</option>';
+  if (keep) $('voice').value = keep;
+}
+if (synth) { fillVoices(); synth.onvoiceschanged = fillVoices; }
+else $('now').textContent = '这个浏览器不支持自带语音。';
+$('rate').oninput = () => $('rateV').textContent = (+$('rate').value).toFixed(1);
+
+// 一段无声的 WAV（1 秒），循环播放
+function silentWav() {
+  const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  w(36, 'data'); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+function speakNext() {
+  if (!running) return;
+  if (idx >= PARTS.length) { finish('读完了全部 60 段'); return; }
+  const u = new SpeechSynthesisUtterance(PARTS[idx]);
+  const voice = synth.getVoices().find(v => v.name === $('voice').value);
+  if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = 'zh-CN';
+  u.rate = +$('rate').value;
+  const n = idx + 1;
+  u.onstart = () => { $('now').innerHTML = `正在读 <b>第 ${n} 段</b>（${document.hidden ? '页面在后台' : '页面在前台'}）`; log(`开始 第${n}段${document.hidden ? '（后台）' : ''}`); };
+  u.onend = () => {
+    log(`读完 第${n}段${document.hidden ? '（后台）' : ''}`);
+    if (document.hidden) hiddenRead++;
+    idx++;
+    speakNext();
+  };
+  u.onerror = e => { log(`出错 第${n}段：${e.error || '未知'}${document.hidden ? '（后台）' : ''}`); if (running && e.error !== 'interrupted' && e.error !== 'canceled') { idx++; setTimeout(speakNext, 300); } };
+  synth.speak(u);
+}
+
+function start() {
+  if (!synth) return;
+  synth.cancel();
+  idx = 0; hiddenRead = 0; hiddenSpans = []; running = true;
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  log(`—— 开始测试：${mode === 'audio' ? '方式 B（加无声音频）' : '方式 A（只用自带语音）'}，声音 ${$('voice').value || '默认'}，语速 ${$('rate').value}`);
+  if (mode === 'audio') {
+    audio = new Audio(silentWav()); audio.loop = true;
+    audio.play().then(() => log('无声音频开始播放')).catch(e => log('无声音频播放失败：' + e.message));
+  }
+  if ('mediaSession' in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({ title: '听书测试', artist: 'Folio' });
+      navigator.mediaSession.setActionHandler('pause', () => { log('锁屏控制：暂停'); stop(); });
+      navigator.mediaSession.setActionHandler('play', () => { log('锁屏控制：播放'); });
+    } catch {}
+  }
+  // iOS 有时会读着读着自己停住：每 10 秒看一眼，记下来
+  clearInterval(keepTimer);
+  keepTimer = setInterval(() => { if (running && !synth.speaking && !synth.pending) log(`没有在读（第${idx + 1}段之前停住了）${document.hidden ? '（后台）' : ''}`); }, 10000);
+  speakNext();
+}
+function finish(why) {
+  running = false; clearInterval(keepTimer);
+  if (audio) { audio.pause(); audio = null; }
+  log('—— 结束：' + why);
+  $('now').textContent = why + '。';
+}
+function stop() { synth && synth.cancel(); finish('手动停止'); }
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); hiddenRead = 0; log('页面进入后台（锁屏或切走）'); }
+  else {
+    const secs = Math.round((Date.now() - hiddenAt) / 1000);
+    log(`回到前台：离开了 ${secs} 秒，这期间读完 ${hiddenRead} 段`);
+    if (hiddenAt) $('sum').innerHTML = `刚才离开 <b>${secs} 秒</b>，这期间读完 <b>${hiddenRead} 段</b>。${hiddenRead ? '锁屏 / 后台还在读 ✓' : '锁屏 / 后台没有继续读 ✗'}${running ? '' : '（测试已结束）'}`;
+  }
+});
+$('start').onclick = start;
+$('stop').onclick = stop;
+$('clear').onclick = () => { $('log').textContent = ''; try { localStorage.removeItem('tts-test-log'); } catch {} };
+</script>
+</body>
+</html>
