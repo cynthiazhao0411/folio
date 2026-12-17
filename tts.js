@@ -177,9 +177,13 @@ const Listen = {
   pageAt(off) {
     if (this._s[off] === '\n') return -1;
     const r = this.range(this._v, off, off + 1);
-    const box = r && [...r.getClientRects()].find(b => b.width || b.height);
+    // WebKit gives the first character of a wrapped line an extra empty box at the end of the line
+    // before (on the page before, for the first line of a page): only a box with a width is the
+    // character itself. Its middle decides the page.
+    const boxes = r ? [...r.getClientRects()] : [];
+    const box = boxes.filter(b => b.width > 0.5).pop() || boxes.filter(b => b.height).pop();
     if (!box) return -1;
-    return Math.max(0, Math.floor((box.left - this._x0 + 1) / Reader.W()));
+    return Math.max(0, Math.floor((box.left + box.width / 2 - this._x0) / Reader.W()));
   },
 
   build(ch) {
