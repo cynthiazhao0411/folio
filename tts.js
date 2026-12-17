@@ -177,6 +177,22 @@ const Listen = {
     } catch { return null; }
   },
 
+  // The boxes of the text in [a, b) on sheet v, text node by text node: a range across paragraphs
+  // would also give the paragraphs' own boxes, which are as wide as the page
+  boxes(v, a, b) {
+    const fresh = v === this._v && this._map.length && v.flow.contains(this._map[0].node);
+    const map = fresh ? this._map : (v.ch === this.ch ? this.text(v).segs : null);
+    if (!map) return [];
+    const out = [], r = document.createRange();
+    for (const sg of map) {
+      const len = sg.node.data.length, s0 = Math.max(a, sg.at), s1 = Math.min(b, sg.at + len);
+      if (sg.at >= b) break;
+      if (s1 <= s0) continue;
+      try { r.setStart(sg.node, s0 - sg.at); r.setEnd(sg.node, s1 - sg.at); out.push(...r.getClientRects()); } catch {}
+    }
+    return out;
+  },
+
   // The page (screen) the character at offset `off` is on, or -1 for a line break between blocks
   pageAt(off) {
     if (this._s[off] === '\n') return -1;
@@ -260,27 +276,32 @@ const Listen = {
     const p = this.pieces[this.i];
     if (!p) return this.chapterDone(t);
     this.goTo(p.page);
-    this.light(p, p.a);
+    // 横线跟踪: everything read on this page stays underlined; a new page starts a new line
+    const m = this.mark;
+    if (!m || m.ch !== this.ch || m.page !== p.page || m.layout !== Reader.layoutId || p.a < m.from)
+      this.mark = { ch: this.ch, page: p.page, layout: Reader.layoutId, from: p.a };
+    clearTimeout(this._glideT);
+    this.upto = p.a;
+    this.draw();
     const u = new SpeechSynthesisUtterance(p.text);
     const voice = this.voice();
     if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = this.lang === 'zh' ? 'zh-CN' : 'en-US';
     u.rate = this.prefs.rate;
     u.pitch = this.prefs.pitch;
-    let words = false;
-    u.onstart = () => {
-      clearTimeout(this._fullT);
-      // a voice that tells no word boundaries: underline the whole sentence
-      this._fullT = setTimeout(() => { if (!words && t === this.token) this.light(p, p.b); }, 700);
-    };
+    let saw = false;
+    // a voice that tells no word boundaries: the line moves on at the voice's usual pace
+    u.onstart = () => { if (t === this.token && this.words === false) this.glide(t, p.a, p.b); };
     u.onboundary = e => {
       if (t !== this.token || e.name === 'sentence') return;
-      words = true;
-      const end = p.a + e.charIndex + (e.charLength || this.wordLen(p.text, e.charIndex));
-      this.light(p, Math.min(p.b, end));
+      saw = this.words = true;
+      const at = p.a + e.charIndex;
+      this.glide(t, at, Math.min(p.b, at + (e.charLength || this.wordLen(p.text, e.charIndex))));
     };
     u.onend = () => {
       if (t !== this.token || !this.on || this.paused) return;
-      clearTimeout(this._fullT);
+      if (!saw && this.words == null) this.words = false;
+      clearTimeout(this._glideT);
+      this.upto = p.b; this.draw();
       this.i++; this.say(t);
     };
     u.onerror = e => {
@@ -290,6 +311,26 @@ const Listen = {
     };
     this._u = u;                                                       // keep a reference: some browsers drop the events of a collected utterance
     speechSynthesis.speak(u);
+  },
+  // The line reaches `from` at once and then goes on a character at a time up to `to` (the end of the
+  // word being said), at about the voice's pace: the voice tells where each word starts, and a Chinese
+  // "word" can be several characters long, so it does not jump a whole word ahead.
+  glide(t, from, to) {
+    clearTimeout(this._glideT);
+    if (from > this.upto) { this.upto = from; this.draw(); }
+    const ms = (this.lang === 'zh' ? 230 : 75) / (this.prefs.rate || 1);
+    const step = () => {
+      if (t !== this.token || this.upto >= to) return;
+      this.upto++;
+      while (this.upto < to && /[\s，。、：；！？“”‘’「」『』（）,.;:!?"'()\-—…]/.test(this._s[this.upto - 1] || '')) this.upto++;   // marks cost no time
+      this.draw();
+      this._glideT = setTimeout(step, ms);
+    };
+    this._glideT = setTimeout(step, 0);
+  },
+  draw() {
+    if (document.hidden || !this.mark) return;                       // nobody sees it: no work while the screen is off
+    this.light(this.mark.from, this.upto);
   },
   // the length of the word at `i` when the voice does not say (Chinese: one character)
   wordLen(text, i) {
@@ -351,7 +392,7 @@ const Listen = {
     this.i = i;
     const p = this.pieces[i];
     if (!p) return;
-    if (this.paused) { this.goTo(p.page); this.light(p, p.b); return; }
+    if (this.paused) { this.goTo(p.page); this.mark = null; this.light(null); return; }
     const t = ++this.token;
     speechSynthesis.cancel();
     this._waitT = setTimeout(() => this.say(t), 60);
@@ -396,27 +437,30 @@ const Listen = {
   // 横线跟踪: the words of the sentence said so far, underlined on every sheet that shows this chapter.
   // The line is drawn by Folio (thin bars under each line of the words, in a layer of the sheet that
   // turns with it): Safari does not draw underlines through CSS Custom Highlights.
-  light(p, upto) {
+  light(a, b) {
     for (const v of Reader.views) {
       let layer = v.inner.querySelector('.ls-lines');
-      const want = p && upto > p.a && v.ch === this.ch && v.layout === Reader.layoutId;
+      const want = a != null && b > a && v.ch === this.ch && v.layout === Reader.layoutId;
       if (!want) { if (layer) layer.textContent = ''; continue; }
       if (!layer) { layer = document.createElement('div'); layer.className = 'ls-lines'; v.inner.appendChild(layer); }
-      const r = this.range(v, p.a, upto);
-      if (!r) { layer.textContent = ''; continue; }
+      const boxes = this.boxes(v, a, b);
+      if (!boxes.length) { layer.textContent = ''; continue; }
       const o = v.inner.getBoundingClientRect(), W = o.width;
+      const fs = parseFloat(getComputedStyle(v.flow).fontSize) || 18;
       // one bar per line: boxes of the same line are joined (WebKit gives the first character of a
-      // wrapped line an extra empty box: boxes without a width are left out)
+      // wrapped line an extra empty box: boxes without a width are left out). Safari's boxes are as
+      // tall as the line (line spacing included), so the bar is set from the middle of the box, just
+      // under the characters, not at the bottom of the box.
       const lines = [];
-      for (const b of r.getClientRects()) {
-        if (b.width < 0.5) continue;
-        const x = b.left - o.left, y = b.bottom - o.top;
-        if (x + b.width < 0 || x > W) continue;                    // on another page of the chapter
-        const l = lines.find(l => Math.abs(l.y - y) < 4 && x <= l.x2 + 6 && x + b.width >= l.x - 6);
-        if (l) { l.x = Math.min(l.x, x); l.x2 = Math.max(l.x2, x + b.width); l.y = Math.max(l.y, y); }
-        else lines.push({ x, x2: x + b.width, y });
+      for (const bx of boxes) {
+        if (bx.width < 0.5) continue;
+        const x = bx.left - o.left, y = bx.top - o.top + bx.height / 2 + fs * 0.6;
+        if (x + bx.width < 0 || x > W) continue;                   // on another page of the chapter
+        const l = lines.find(l => Math.abs(l.y - y) < fs * 0.5);
+        if (l) { l.x = Math.min(l.x, x); l.x2 = Math.max(l.x2, x + bx.width); }
+        else lines.push({ x, x2: x + bx.width, y });
       }
-      layer.innerHTML = lines.map(l => `<i style="left:${l.x}px;top:${l.y + 2}px;width:${l.x2 - l.x}px"></i>`).join('');
+      layer.innerHTML = lines.map(l => `<i style="transform:translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px);width:${(l.x2 - l.x).toFixed(1)}px"></i>`).join('');
     }
   },
 

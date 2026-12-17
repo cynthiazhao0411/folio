@@ -1659,9 +1659,9 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .listen-fab.playing .lf-head { display: none; }
 .listen-fab.playing .lf-wave { display: flex; }
 @media (prefers-reduced-motion: reduce) { .listen-fab .lf-wave i { animation: none; transform: scaleY(.7); } }
-/* 横线跟踪: the words of the sentence said so far (drawn by Listen.light, one bar per line) */
+/* 横线跟踪: everything read on this page so far, a character at a time (drawn by Listen.light, one bar per line) */
 .ls-lines { position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden; }
-.ls-lines i { position: absolute; height: 1.5px; border-radius: 1px; background: var(--fg); opacity: .8; }
+.ls-lines i { position: absolute; left: 0; top: 0; height: 1.2px; border-radius: 1px; background: var(--fg); opacity: .75; }
 /* the 听书 panel (Listen.panel): voice, chapter, five controls, 语速 / 音调, 定时, 退出听书 */
 .sheet-modal.ls-modal { z-index: 60; }
 .ls-sheet { line-height: 1.4; padding-left: 1.3em; padding-right: 1.3em; overflow: visible; }
