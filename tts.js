@@ -57,6 +57,7 @@ const Listen = {
     this.btn.setAttribute('aria-label', '听书');
     Clock.listening = true;
     Awake.check?.();
+    this.keep(true);
     this.media(true);
     this.from(Reader.ch, Reader.page);
     this.panel();
@@ -71,6 +72,7 @@ const Listen = {
     this.btn.classList.remove('playing');
     Clock.listening = false;
     Clock.lastActivity = Date.now();
+    this.keep(false);
     this.paint();
   },
 
@@ -80,6 +82,7 @@ const Listen = {
     this.btn.classList.add('playing');
     Clock.listening = true;
     Awake.check?.();
+    this.keep(true);
     if (this.dirty || this.ch !== Reader.ch || this.layout !== Reader.layoutId || !this.pieces[this.i]) {
       this.dirty = false;
       this.from(Reader.ch, Reader.page);
@@ -104,6 +107,7 @@ const Listen = {
     Clock.listening = false;
     Clock.lastActivity = Date.now();                               // the idle clock starts from now, not from the last touch
     this.light(null);
+    this.keep(false);
     this.media(false);
     if (this.sheet && document.body.contains(this.sheet.root)) this.sheet.close();
     this.sheet = null;
@@ -308,9 +312,9 @@ const Listen = {
   // The chapter has been read to its end: stop here (定时 读完本章), or go on with the next one
   chapterDone(t) {
     if (t !== this.token || !this.on) return;
-    if (this.timer?.kind === 'chapter') { this.setTimer(null); this.light(null); this.pause(); return toast('本章读完了，听书已暂停'); }
+    if (this.timer?.kind === 'chapter') { this.stop(); return toast('本章读完了，已退出听书'); }
     const next = this.ch + 1;
-    if (next >= Reader.book.chapters.length) { this.setTimer(null); this.light(null); this.pause(); this.dirty = true; return toast('全书读完了'); }
+    if (next >= Reader.book.chapters.length) { this.stop(); return toast('全书读完了'); }
     this.toChapter(next);
   },
 
@@ -389,14 +393,31 @@ const Listen = {
     return this._voice;
   },
 
-  // 横线跟踪: the words of the sentence said so far, underlined on every sheet that shows this chapter
+  // 横线跟踪: the words of the sentence said so far, underlined on every sheet that shows this chapter.
+  // The line is drawn by Folio (thin bars under each line of the words, in a layer of the sheet that
+  // turns with it): Safari does not draw underlines through CSS Custom Highlights.
   light(p, upto) {
-    if (!window.Highlight || !CSS.highlights) return;
-    if (!p || !(upto > p.a)) return CSS.highlights.delete('folio-listen');
-    const rs = Reader.views.filter(v => v.ch === this.ch && v.layout === Reader.layoutId)
-      .map(v => this.range(v, p.a, upto)).filter(Boolean);
-    if (rs.length) CSS.highlights.set('folio-listen', new Highlight(...rs));
-    else CSS.highlights.delete('folio-listen');
+    for (const v of Reader.views) {
+      let layer = v.inner.querySelector('.ls-lines');
+      const want = p && upto > p.a && v.ch === this.ch && v.layout === Reader.layoutId;
+      if (!want) { if (layer) layer.textContent = ''; continue; }
+      if (!layer) { layer = document.createElement('div'); layer.className = 'ls-lines'; v.inner.appendChild(layer); }
+      const r = this.range(v, p.a, upto);
+      if (!r) { layer.textContent = ''; continue; }
+      const o = v.inner.getBoundingClientRect(), W = o.width;
+      // one bar per line: boxes of the same line are joined (WebKit gives the first character of a
+      // wrapped line an extra empty box: boxes without a width are left out)
+      const lines = [];
+      for (const b of r.getClientRects()) {
+        if (b.width < 0.5) continue;
+        const x = b.left - o.left, y = b.bottom - o.top;
+        if (x + b.width < 0 || x > W) continue;                    // on another page of the chapter
+        const l = lines.find(l => Math.abs(l.y - y) < 4 && x <= l.x2 + 6 && x + b.width >= l.x - 6);
+        if (l) { l.x = Math.min(l.x, x); l.x2 = Math.max(l.x2, x + b.width); l.y = Math.max(l.y, y); }
+        else lines.push({ x, x2: x + b.width, y });
+      }
+      layer.innerHTML = lines.map(l => `<i style="left:${l.x}px;top:${l.y + 2}px;width:${l.x2 - l.x}px"></i>`).join('');
+    }
   },
 
   // ---------- 定时 ----------
@@ -407,7 +428,7 @@ const Listen = {
       this._tick = setInterval(() => {
         if (Date.now() >= t.end) {
           this.timer = null; clearInterval(this._tick);
-          if (this.on && !this.paused) { this.pause(); toast('定时到了，听书已暂停'); }
+          if (this.on) { this.stop(); toast('定时到了，已退出听书'); }
         }
         this.paintTimer();
       }, 1000);
@@ -574,6 +595,31 @@ const Listen = {
     input.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
     d.addEventListener('click', e => { if (e.target === d) close(); });
     setTimeout(() => input.focus(), 50);
+  },
+
+  // 后台: with the screen off or another app in front, iOS suspends a page that plays no sound, and the
+  // voice stops with it. A second of silence played over and over while listening makes the page one
+  // that plays sound, so it keeps running and the voice goes on (what the 听书测试 page's 方式 B showed
+  // on the iPhone). It starts from a tap (start / 播放), as iOS requires.
+  keep(on) {
+    try {
+      if (on) {
+        if (!this._silence) {
+          const rate = 8000, n = rate, buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+          const w = (o, x) => [...x].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+          w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+          v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+          v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+          w(36, 'data'); v.setUint32(40, n, true);
+          for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);       // 8-bit silence
+          this._silence = new Audio(URL.createObjectURL(new Blob([buf], { type: 'audio/wav' })));
+          this._silence.loop = true;
+          this._silence.setAttribute('playsinline', '');
+        }
+        this._silence.play().catch(() => {});
+      } else this._silence?.pause();
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : (this.on ? 'paused' : 'none');
+    } catch {}
   },
 
   // Lock screen / headset controls where the system offers them
