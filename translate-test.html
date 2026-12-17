@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>翻译测试</title>
+<style>
+  body { font: 18px/1.9 -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 16px 18px calc(30px + env(safe-area-inset-bottom)); background: #f7f3ea; color: #2b2620; }
+  h1 { font-size: 22px; margin: 4px 0 4px; }
+  p.tip { color: #7a6f62; font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+  .box { background: #fffdf8; border: 1px solid #e4dccd; border-radius: 14px; padding: 12px 14px; margin-bottom: 14px; }
+  .box h2 { font-size: 16px; margin: 0 0 6px; color: #a0522d; }
+  .box small { display: block; color: #7a6f62; font-size: 13px; line-height: 1.6; margin-top: 8px; }
+  /* like Folio: the text cannot be selected by the system */
+  .folio { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .folio.native { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+  .sys { -webkit-user-select: text; user-select: text; }
+  button { font: inherit; font-size: 16px; padding: 10px 18px; border-radius: 999px; border: 0; background: #a0522d; color: #fff; margin-top: 8px; }
+  #log { font: 12px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: #5c5246; }
+</style>
+</head>
+<body>
+<h1>翻译测试</h1>
+<p class="tip">只用来测试：Folio 能不能把选中的字交给 iPhone 自己的菜单，用上系统「翻译」。不会改动书架和任何数据。每种方式试完，告诉我有没有出现带「翻译」的系统菜单。</p>
+
+<div class="box">
+  <h2>方式 1：点按钮，自动选中</h2>
+  <div class="folio" id="t1">Miro严厉地<span id="w1">谴责</span>Toni这种不解风情的行为。他轻声说了一句 <span id="w1b">Liebling</span>。</div>
+  <button id="b1">选中「谴责」</button> <button id="b1b">选中「Liebling」</button>
+  <small>按下后看「谴责」有没有变蓝、有没有弹出系统菜单。没有菜单的话，在蓝色的字上再点一下，看菜单会不会出来。</small>
+</div>
+
+<div class="box">
+  <h2>方式 2：按下手指时就选中</h2>
+  <div class="folio" id="t2">Miro严厉地<span id="w2">谴责</span>Toni这种不解风情的行为。</div>
+  <button id="b2">按住我再松开</button>
+  <small>和方式 1 一样，只是在手指按下的那一刻就选中（有的 iPhone 只认这种）。</small>
+</div>
+
+<div class="box">
+  <h2>方式 3：系统自己选字（对照）</h2>
+  <div class="sys">Miro严厉地谴责Toni这种不解风情的行为。他轻声说了一句 Liebling。</div>
+  <small>直接长按这段里的字。这个肯定会有系统菜单，只用来对照：如果方式 1、2 都不行，Folio 就得在需要翻译时改用这种系统选字。</small>
+</div>
+
+<div class="box"><div id="log"></div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const log = m => { $('log').textContent = new Date().toLocaleTimeString('zh-CN', { hour12: false }) + '  ' + m + '\n' + $('log').textContent; };
+function pick(box, word) {
+  box.classList.add('native');                                   // let the system select this text
+  const r = document.createRange();
+  r.selectNodeContents(word);
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
+  log(`已选中「${String(s)}」`);
+}
+$('b1').addEventListener('click', () => pick($('t1'), $('w1')));
+$('b1b').addEventListener('click', () => pick($('t1'), $('w1b')));
+$('b2').addEventListener('touchstart', e => { e.preventDefault(); pick($('t2'), $('w2')); }, { passive: false });
+$('b2').addEventListener('mousedown', () => pick($('t2'), $('w2')));
+document.addEventListener('selectionchange', () => { const t = String(getSelection()); if (t) log(`选区：「${t}」`); });
+</script>
+</body>
+</html>
