@@ -368,18 +368,24 @@ const Listen = {
     this._moveT = setTimeout(() => { if (this.on && !this.paused) this.from(Reader.ch, Reader.page); }, 350);   // a few quick turns: start once
   },
 
-  // The best voice for the book's language: an enhanced / premium one where the phone has it
+  // The voice. For Chinese it is always 黎溆 (高音质) where the browser lists it — the voice chosen for
+  // 普通话 in Settings → 辅助功能 → 朗读内容 → 声音 → 中文. Where it is not listed (Safari does not
+  // always list voices downloaded in Settings), no voice is named at all, so the phone reads with its
+  // own default voice for Chinese rather than one picked here. Other languages: an enhanced / premium
+  // voice where there is one.
+  FAVOURITE: /黎溆|li-?xu/i,
   voice() {
     const lang = this.lang || 'zh';
     if (this._voice !== undefined && this._voiceLang === lang) return this._voice;
     const all = speechSynthesis.getVoices();
-    const want = lang === 'zh' ? /^(zh|cmn)/i : /^en/i;
-    const mine = all.filter(v => want.test(v.lang));
-    const local = lang === 'zh' ? mine.filter(v => /CN|Hans/i.test(v.lang)) : mine;
-    const pool = local.length ? local : mine;
-    const good = v => /enhanced|premium|高品质|高音质|增强|natural|neural/i.test(v.name);
-    this._voice = pool.find(good) || pool.find(v => v.default) || pool.find(v => v.localService) || pool[0] || null;
     this._voiceLang = lang;
+    if (lang === 'zh') {
+      this._voice = all.find(v => this.FAVOURITE.test(v.name) || this.FAVOURITE.test(v.voiceURI || '')) || null;
+      return this._voice;
+    }
+    const pool = all.filter(v => /^en/i.test(v.lang));
+    const good = v => /enhanced|premium|高品质|高音质|增强|natural|neural/i.test(v.name + ' ' + (v.voiceURI || ''));
+    this._voice = pool.find(good) || pool.find(v => v.default) || pool.find(v => v.localService) || pool[0] || null;
     return this._voice;
   },
 
@@ -485,7 +491,7 @@ const Listen = {
     const c = this.sheet?.card;
     if (!c || !document.body.contains(c)) return;
     const v = this.voice();
-    c.querySelector('.ls-voice').textContent = '系统语音 · ' + (v ? v.name : '默认');
+    c.querySelector('.ls-voice').textContent = '系统语音 · ' + (v ? v.name : '系统默认');
     const ch = this.paused && this.dirty ? Reader.ch : (this.ch >= 0 ? this.ch : Reader.ch);
     const title = Reader.book?.chapters[ch]?.title || '';
     c.querySelector('.ls-ch').textContent = Reader.t2s ? toSimplified(title) : title;

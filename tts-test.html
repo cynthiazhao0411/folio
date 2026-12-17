@@ -43,6 +43,7 @@
 </div>
 
 <div class="box" id="now">还没开始。</div>
+<div class="box"><div id="voices" style="font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap"></div></div>
 <div class="box" id="sum">读完后这里会显示：锁屏 / 切走期间读了几段。</div>
 <div class="box"><div id="log"></div><div class="row"><button id="clear">清空记录</button></div></div>
 
@@ -75,8 +76,11 @@ function fillVoices() {
   const zh = vs.filter(v => /^zh|cmn/i.test(v.lang));
   const list = zh.length ? zh : vs;
   const keep = $('voice').value;
-  $('voice').innerHTML = list.map(v => `<option value="${v.name}">${v.name}（${v.lang}）</option>`).join('') || '<option value="">（没有找到声音）</option>';
+  $('voice').innerHTML = '<option value="">系统默认（不指定，用设置里选的声音）</option>' +
+    list.map(v => `<option value="${v.name}">${v.name}（${v.lang}）</option>`).join('');
   if (keep) $('voice').value = keep;
+  // every Chinese voice Safari lists, with its identifier: is 黎溆 there?
+  $('voices').textContent = `Safari 列出的中文声音（${zh.length} 个）：\n` + zh.map(v => `${v.name}  ${v.lang}  ${v.voiceURI}`).join('\n');
 }
 if (synth) { fillVoices(); synth.onvoiceschanged = fillVoices; }
 else $('now').textContent = '这个浏览器不支持自带语音。';
