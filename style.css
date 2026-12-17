@@ -1719,3 +1719,10 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .ls-ask-card input { font: inherit; font-size: 16px; padding: 13px 16px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 8%, var(--card)); color: var(--fg); outline: none; }
 .ls-ask-row { display: flex; gap: 10px; margin-top: 12px; }
 .ls-ask-row button { flex: 1; padding: 13px 0; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 8%, var(--card)); color: var(--accent); font: inherit; font-weight: 600; }
+
+/* 翻译 (Reader.nativeSel): for one long press the text is selected the iPhone's way, whose menu has 翻译 */
+#reader.native-sel .flow, #reader.native-sel .flow * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+#native-tip { position: absolute; z-index: 12; left: 50%; top: calc(env(safe-area-inset-top) + 10px); transform: translateX(-50%);
+  padding: 7px 14px; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: .8em; white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .2s, visibility 0s .2s; }
+#native-tip.on { opacity: 1; visibility: visible; transition: opacity .2s, visibility 0s; }

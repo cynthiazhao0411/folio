@@ -507,6 +507,28 @@ Object.assign(Reader, {
     });
   },
 
+  // 翻译: the iPhone's own Translate is only in the system's own selection menu, and the system does
+  // not open that menu for text a page selected itself (tried on the iPhone: translate-test.html). So
+  // 翻译 hands the next long press to the system: the text can be selected the iPhone's way, and its
+  // menu has 翻译. A tap that leaves nothing selected, a page change or another book gives the page
+  // back to Folio's own selection, highlights and notes.
+  nativeSel(on) {
+    this.native = on;
+    this.el.reader.classList.toggle('native-sel', on);
+    let tip = document.getElementById('native-tip');
+    if (on && !tip) {
+      tip = document.createElement('div');
+      tip.id = 'native-tip';
+      tip.textContent = '长按要翻译的词，在菜单里点「翻译」';
+      this.el.reader.appendChild(tip);
+    }
+    if (tip) {
+      tip.classList.toggle('on', on);
+      if (on) tip.animate([{ opacity: 0, transform: 'translate(-50%, -8px)' }, { opacity: 1, transform: 'translate(-50%, 0)' }], { duration: 220, easing: 'ease-out' });
+    }
+    if (!on) { try { if (String(getSelection())) getSelection().removeAllRanges(); } catch {} }
+  },
+
   clearSel() {
     this.sel = null;
     this.selecting = false;
@@ -547,6 +569,7 @@ Object.assign(Reader, {
         <div class="sm-sep"></div>
         <button data-act="note">${notes.length ? '加批注' : '批注'}</button>
         <button data-act="copy">复制</button>
+        <button data-act="translate">翻译</button>
         <button data-act="card">卡片</button>
         ${rec ? '<button data-act="del" class="danger">删除</button>' : ''}
       </div>`;
@@ -572,6 +595,7 @@ Object.assign(Reader, {
   onMenu(btn) {
     if (!btn) return;
     const sel = this.sel, rec = sel.rec, act = btn.dataset.act;
+    if (act === 'translate') { this.clearSel(); return this.nativeSel(true); }
     const text = sel.v.idx.text.slice(sel.start, sel.end);
     const base = { type: 'mark', ch: this.ch, start: sel.start, end: sel.end, text };
     if (act === 'color') {

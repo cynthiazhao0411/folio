@@ -48,6 +48,7 @@ const Reader = {
   },
 
   open(book, progress) {
+    if (this.native) this.nativeSel(false);
     try { if (this.views?.length) this.resetCurl(); } catch {}          // a fresh book never inherits a half-turned page
     this._dragging = false;
     this._plain = [];                                              // chapter texts for searching, made on first search
@@ -179,6 +180,7 @@ const Reader = {
 
   // Record the current position and notify app.js
   commit(s) {
+    if (this.native) this.nativeSel(false);                // 翻译 ends when the page changes
     this.ch = s.ch; this.page = s.page; this.pages = s.pages; this.pct = s.pct;
     this.syncBookmarkBtn();
     // Standalone mode: tint the status bar to match the full-bleed info page
@@ -444,6 +446,7 @@ const Reader = {
 
     let grab = null;          // a drag that started next to a selection handle moves that end
     area.addEventListener('touchstart', e => {
+      if (this.native) return;                             // 翻译: the system selects the text (nativeSel)
       if (drag) { try { endCurl(drag); } catch { this.resetCurl(); } }   // the last drag never got its touchend
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
       moved = decided = pulling = false; drag = null;
@@ -466,7 +469,7 @@ const Reader = {
       return true;
     };
     area.addEventListener('mousedown', e => {
-      if (Date.now() - lastTouch < 800 || e.button !== 0) return;
+      if (this.native || Date.now() - lastTouch < 800 || e.button !== 0) return;
       moved = false;
       if (this.sel || this.busy) return;                   // the click that follows clears the selection
       // In the empty page margins, a clear 16 px away from the text, a drag turns the page as it
@@ -501,6 +504,7 @@ const Reader = {
     });
 
     area.addEventListener('touchmove', e => {
+      if (this.native) return;
       e.preventDefault();                                  // prevent scrolling and rubber-banding
       if (grab) { moved = true; return this.moveEnd(grab, e.touches[0].clientX, e.touches[0].clientY); }
       if (this.selecting) return this.extendSelect(e.touches[0].clientX, e.touches[0].clientY);
@@ -529,6 +533,7 @@ const Reader = {
     area.addEventListener('touchend', e => {
       clearTimeout(press);
       lastTouch = Date.now();
+      if (this.native) return;
       if (grab) { grab = null; return this.endMove(); }
       if (this.selecting) { this.selecting = false; this._selEnded = Date.now(); return this.showSelMenu(); }
       const dx = e.changedTouches[0].clientX - x0;
@@ -551,6 +556,8 @@ const Reader = {
     });
 
     area.addEventListener('click', e => {
+      // 翻译: a tap that leaves nothing selected gives the page back to Folio
+      if (this.native) { if (!String(getSelection()).trim()) this.nativeSel(false); return; }
       if (moved || Date.now() - (this._selEnded || 0) < 300) return;
       if (this.sel) return this.clearSel();                // tap anywhere dismisses the selection menu
       // Tapping the bookmark ribbon (with a generous margin around it) removes the bookmark
