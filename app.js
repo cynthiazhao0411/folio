@@ -1,5 +1,6 @@
 // app.js — Application shell: library, import, settings, progress persistence
 Reader.init();
+Listen.init();                                              // 听书 (tts.js)
 
 // ================= Settings (persisted in localStorage) =================
 const settings = Object.assign({ theme: 0, font: 19, turn: 'curl' },
@@ -140,6 +141,7 @@ async function closeBook() {
   animating = true;
   Reader.closeMenu();
   const reader = document.getElementById('reader');
+  Listen.stop();                                               // 听书 ends with the book
   try {
     await Clock.stop();                                        // save the last seconds of reading time
     const id = current?.id;

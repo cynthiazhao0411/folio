@@ -1646,3 +1646,32 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .ar-not { border: 1px solid var(--line); background: none; border-radius: 999px; padding: .15em .55em; color: var(--fg); font: inherit; font-size: .9em; cursor: pointer; }
 .ar-not.on { color: #b23a2a; border-color: color-mix(in srgb, #b23a2a 45%, transparent); background: color-mix(in srgb, #b23a2a 8%, transparent); }
 .ar-cond > .ar-when { min-width: 2.7em; text-align: center; box-sizing: border-box; }
+
+/* ========== 听书 (tts.js) ========== */
+/* A round button at the bottom right, just above the bottom toolbar; it comes and goes with the toolbars */
+.listen-fab {
+  position: absolute; z-index: 11; right: 18px; bottom: calc(var(--bb-h, 120px) + 16px);
+  width: 56px; height: 56px; border-radius: 50%; border: 0; padding: 0;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--fg) 88%, transparent); color: var(--bg);
+  box-shadow: 0 6px 18px rgba(0,0,0,.22), 0 1px 3px rgba(0,0,0,.18);
+  transition: transform .25s ease, opacity .25s, visibility 0s;
+  -webkit-tap-highlight-color: transparent;
+}
+.listen-fab:active { transform: scale(.92); }
+#reader:not(.menu-open) .listen-fab { opacity: 0; transform: translateY(16px) scale(.9); visibility: hidden; pointer-events: none;
+  transition: transform .25s ease, opacity .25s, visibility 0s .25s; }
+.listen-fab > * { grid-area: 1 / 1; }
+.listen-fab .lf-wave { display: none; align-items: center; gap: 3px; height: 22px; }
+.listen-fab .lf-wave i { width: 3px; height: 100%; border-radius: 2px; background: currentColor; transform-origin: center; animation: lf-wave 1s ease-in-out infinite; }
+.listen-fab .lf-wave i:nth-child(2) { animation-delay: -.25s; }
+.listen-fab .lf-wave i:nth-child(3) { animation-delay: -.5s; }
+.listen-fab .lf-wave i:nth-child(4) { animation-delay: -.75s; }
+@keyframes lf-wave { 0%, 100% { transform: scaleY(.3); } 50% { transform: scaleY(1); } }
+/* while reading aloud: sound bars in the accent colour (a tap stops) */
+.listen-fab.playing { background: var(--accent); color: #fff; }
+.listen-fab.playing .lf-head { display: none; }
+.listen-fab.playing .lf-wave { display: flex; }
+@media (prefers-reduced-motion: reduce) { .listen-fab .lf-wave i { animation: none; transform: scaleY(.7); } }
+/* the sentence being read */
+::highlight(folio-listen) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
