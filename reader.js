@@ -571,6 +571,7 @@ const Reader = {
       const x = e.clientX / innerWidth, y = e.clientY - this.el.stack.getBoundingClientRect().top;
       if (x < 0.32) this.prev(y);
       else if (x > 0.68) this.next(y);
+      else if (typeof Listen !== 'undefined' && Listen.on) Listen.panel();                // listening: the middle of the page opens the 听书 panel
       else this.el.reader.classList.add('menu-open');
     });
 

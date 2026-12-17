@@ -1015,21 +1015,7 @@ body.theme-fade, body.theme-fade #shelf, body.theme-fade .card-info, body.theme-
 .card.dragging { opacity: .35; transition: opacity .2s; }
 #grid .card { -webkit-touch-callout: none; }
 
-/* Moving between folders (see Library.go): the shelf below the header is pushed / popped */
-#grid { view-transition-name: folio-grid; }
-#chips { view-transition-name: folio-chips; }
-::view-transition-group(folio-grid), ::view-transition-group(folio-chips) { animation-duration: .42s; animation-timing-function: cubic-bezier(.32,.72,0,1); }
-::view-transition-old(folio-grid), ::view-transition-new(folio-grid),
-::view-transition-old(folio-chips), ::view-transition-new(folio-chips) { animation-duration: .42s; animation-timing-function: cubic-bezier(.32,.72,0,1); animation-fill-mode: both; height: 100%; object-fit: none; object-position: top; }
-html[data-nav="in"]::view-transition-old(folio-grid), html[data-nav="in"]::view-transition-old(folio-chips) { animation-name: nav-old-in; }
-html[data-nav="in"]::view-transition-new(folio-grid), html[data-nav="in"]::view-transition-new(folio-chips) { animation-name: nav-new-in; }
-html[data-nav="out"]::view-transition-old(folio-grid), html[data-nav="out"]::view-transition-old(folio-chips) { animation-name: nav-old-out; }
-html[data-nav="out"]::view-transition-new(folio-grid), html[data-nav="out"]::view-transition-new(folio-chips) { animation-name: nav-new-out; }
-@keyframes nav-old-in { to { transform: translateX(-24%); opacity: 0; } }
-@keyframes nav-new-in { from { transform: translateX(100%); } }
-@keyframes nav-old-out { to { transform: translateX(100%); } }
-@keyframes nav-new-out { from { transform: translateX(-24%); opacity: 0; } }
-html[data-nav="out"]::view-transition-old(folio-grid) { z-index: 2; }
+/* Moving between folders: see Library.go (a short slide and fade, no View Transition) */
 .drag-ghost { position: fixed; left: 0; top: 0; z-index: 90; pointer-events: none; display: flex; align-items: center; gap: .35em;
   padding: .45em .8em; border-radius: 999px; background: var(--fg); color: var(--bg); font-size: .85rem; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
 .drag-ghost svg { width: 15px; height: 15px; }
@@ -1673,5 +1659,62 @@ html:has(body.theme-fade) { transition: background-color .4s; }
 .listen-fab.playing .lf-head { display: none; }
 .listen-fab.playing .lf-wave { display: flex; }
 @media (prefers-reduced-motion: reduce) { .listen-fab .lf-wave i { animation: none; transform: scaleY(.7); } }
-/* the sentence being read */
-::highlight(folio-listen) { background-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+/* 横线跟踪: the words of the sentence said so far */
+::highlight(folio-listen) { text-decoration: underline; text-decoration-color: var(--fg); text-decoration-thickness: 1.5px; text-underline-offset: .28em; background-color: color-mix(in srgb, var(--accent) 8%, transparent); }
+/* the 听书 panel (Listen.panel): voice, chapter, five controls, 语速 / 音调, 定时, 退出听书 */
+.sheet-modal.ls-modal { z-index: 60; }
+.ls-sheet { line-height: 1.4; padding-left: 1.3em; padding-right: 1.3em; overflow: visible; }
+.ls-head { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 14px; }
+.ls-head b { font-size: 1.12em; font-weight: 600; color: var(--fg); }
+.ls-head small { color: var(--muted); font-size: .88em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ls-ctrl { display: flex; justify-content: space-between; align-items: center; padding: 8px 0 18px; }
+.ls-btn { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; padding: 4px 0; color: var(--fg);
+  font: inherit; -webkit-tap-highlight-color: transparent; transition: transform .15s, opacity .2s; }
+.ls-btn svg { width: 26px; height: 26px; fill: currentColor; }
+.ls-btn span { font-size: .78em; color: var(--muted); }
+.ls-btn:active { transform: scale(.9); }
+.ls-btn:disabled { opacity: .3; }
+.ls-main i { width: 60px; height: 60px; border-radius: 50%; background: var(--fg); color: var(--card); display: grid; place-items: center; font-style: normal; }
+.ls-main i svg { width: 28px; height: 28px; }
+.ls-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.ls-k { flex: none; width: 2.6em; font-weight: 600; color: var(--fg); }
+.ls-v { flex: none; width: 2.8em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ls-reset { flex: none; background: none; border: 0; padding: 6px 2px; color: var(--accent); font: inherit; font-size: .95em; }
+.ls-range { flex: 1; min-width: 0; height: 28px; margin: 0; background: none; -webkit-appearance: none; appearance: none; touch-action: pan-x; }
+.ls-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--p, 0%), var(--line) var(--p, 0%)); }
+.ls-range::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -12px; border-radius: 50%; background: #fff;
+  box-shadow: 0 2px 8px rgba(0,0,0,.2), 0 0 0 .5px rgba(0,0,0,.06); }
+.ls-range::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line); }
+.ls-range::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+.ls-range::-moz-range-thumb { width: 28px; height: 28px; border: 0; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.ls-hint { margin: -4px 0 12px calc(2.6em + 12px); font-size: .78em; color: var(--muted); }
+.ls-tools { display: flex; gap: 10px; padding: 4px 0 6px; }
+.ls-timer { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 50px; border: 0; border-radius: 14px;
+  background: color-mix(in srgb, var(--fg) 6%, var(--card)); color: var(--fg); font: inherit; font-variant-numeric: tabular-nums; }
+.ls-timer svg { width: 20px; height: 20px; color: var(--muted); }
+.ls-timer.on { color: var(--accent); }
+.ls-timer.on svg { color: var(--accent); }
+.ls-timer:active, .ls-pop-card button:active, .ls-ask-row button:active { transform: scale(.97); }
+.ls-exit { display: block; margin: 10px auto 0; padding: 10px 24px; background: none; border: 0; color: var(--fg); font: inherit; font-weight: 600; }
+/* 定时 list: opens upward from the button, over the panel */
+.ls-pop { position: absolute; inset: 0; z-index: 5; }
+.ls-pop-shade { position: absolute; inset: 0; }
+.ls-pop-card { position: absolute; min-width: 62%; padding: 10px 8px; border-radius: 22px; transform-origin: left bottom;
+  background: color-mix(in srgb, var(--card) 88%, transparent); -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4);
+  box-shadow: 0 12px 40px rgba(0,0,0,.2), 0 0 0 .5px rgba(0,0,0,.06); }
+.ls-pop-k { padding: 6px 16px 4px; font-size: .85em; color: var(--muted); }
+.ls-pop-card button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 11px 16px; border: 0; border-radius: 12px; background: none;
+  color: var(--fg); font: inherit; font-size: 1.05em; text-align: left; }
+.ls-pop-card button svg { width: 22px; height: 22px; flex: none; }
+.ls-pop-card button.on { color: var(--accent); }
+.ls-pop-card button.off { color: var(--muted); padding-left: 52px; }
+/* 自定义: minutes on the number pad */
+.ls-ask { position: fixed; inset: 0; z-index: 200; display: flex; align-items: flex-start; justify-content: center; padding-top: 22vh; background: rgba(0,0,0,.25); }
+.ls-ask-card { width: min(84vw, 340px); padding: 22px 18px 16px; border-radius: 26px; display: flex; flex-direction: column; gap: 6px;
+  background: color-mix(in srgb, var(--card) 92%, transparent); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.ls-ask-card b { font-size: 1.15em; color: var(--fg); padding: 0 6px; }
+.ls-ask-card small { color: var(--muted); padding: 0 6px 8px; }
+.ls-ask-card input { font: inherit; font-size: 16px; padding: 13px 16px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 8%, var(--card)); color: var(--fg); outline: none; }
+.ls-ask-row { display: flex; gap: 10px; margin-top: 12px; }
+.ls-ask-row button { flex: 1; padding: 13px 0; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--fg) 8%, var(--card)); color: var(--accent); font: inherit; font-weight: 600; }

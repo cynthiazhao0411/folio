@@ -961,30 +961,23 @@ const Library = {
   },
 
   // ---------- moving between folders ----------
-  // Going into a folder pushes the new level in from the right while the old one slides a little
-  // to the left and fades (the way iOS navigates); going back reverses it; tags and 全部 cross-fade.
-  // Uses View Transitions where the browser has them (Safari 18, Chrome), a plain slide otherwise.
+  // Calm on purpose: the new level simply appears with a short, small slide (from the right going in,
+  // from the left going back) and a fade; tags and 全部 only fade. The header never moves and nothing
+  // flies across the screen (the View Transition used before cross-faded the whole page and moved the
+  // shelf from its scrolled place, which looked like the books were flying about).
   async go(filter) {
     const depth = f => f.startsWith('f:') ? this.path(f.slice(2)).length : 0;
     const dir = depth(filter) > depth(this.filter) ? 'in' : depth(filter) < depth(this.filter) ? 'out' : 'fade';
-    const swap = async () => {
-      this.filter = filter;
-      scrollTo(0, 0); document.getElementById('shelf').scrollTop = 0;
-      await this.render();
-    };
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return swap();
-    const root = document.documentElement;
-    if (document.startViewTransition) {
-      root.dataset.nav = dir;
-      try { await document.startViewTransition(swap).finished; } catch {}
-      delete root.dataset.nav;
-      return;
-    }
-    await swap();
-    const x = dir === 'in' ? 40 : dir === 'out' ? -40 : 0;
-    ['grid', 'chips'].forEach(id => document.getElementById(id).animate(
+    this.filter = filter;
+    // the new level is drawn first and the page then jumps to its top in the same frame: a folder low
+    // on the page opens in place, without first scrolling the old shelf up
+    await this.render();
+    scrollTo(0, 0); document.getElementById('shelf').scrollTop = 0;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const x = dir === 'in' ? 18 : dir === 'out' ? -18 : 0;
+    ['grid', 'chips'].forEach(id => document.getElementById(id)?.animate(
       [{ transform: `translateX(${x}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }],
-      { duration: 380, easing: 'cubic-bezier(.32,.72,0,1)' }));
+      { duration: 200, easing: 'cubic-bezier(.2,.7,.3,1)' }));
   },
 
   // ---------- gestures on the grid ----------
