@@ -878,9 +878,8 @@ const Library = {
     }
     const cont = document.getElementById('continue');
     let last = !this.selecting && this.books
-      // the book read last, also one being read again (a book read before counts as 读完, but only
-      // a book left at its end is finished with); not one left at the end
-      .filter(b => b.lastReadAt && (b.progress?.pct || 0) < 98 && !(statusOf(b) === 'done' && !b.reads && !b.progress?.pct))
+      // always the book opened last, wherever it was left (read before, or at The End)
+      .filter(b => b.lastReadAt)
       .sort((a, b) => b.lastReadAt - a.lastReadAt)[0];
     cont.classList.toggle('hidden', !last);
     if (last) {
