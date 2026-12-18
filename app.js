@@ -350,12 +350,30 @@ function progressToast() {
 async function importBooks(sources, open = true, onProgress) {
   let lastId = null, count = 0, updated = 0, same = 0;
   const failed = [];
-  for (const [i, { book, label }] of sources.entries()) {
+  for (const [i, src] of sources.entries()) {
+    let { book } = src;
+    const { label } = src;
     onProgress?.(i + 1, sources.length);
     if (!book.chapters.length) { failed.push({ file: sources[i].file, label, error: '没有读到正文' }); continue; }
+    if (bookText(book.chapters) < MIN_TEXT) { failed.push({ file: sources[i].file, label, error: '内容是空的或文字太少' }); continue; }
+    let old = null, oldContent = null, orig = null;
+    // A work in another language: into Chinese first (translate.js); the original is kept with the text.
+    // Not finished (offline, Google busy, Folio left): nothing is saved, the book stays where it came
+    // from (the inbox) and the next try goes on from the chapter it reached.
+    const lang = Translate.source(book);
+    if (lang) {
+      try {
+        const o = await DB.getMeta(book.id), oc = o ? await DB.getContent(book.id) : null;
+        const t = await Translate.book(book, lang, oc ? { chapters: oc.chapters, orig: oc.orig, title: o.origTitle ? o.title : null, summary: oc.orig ? o.summary : null } : null);
+        orig = t.orig;
+        book = { ...book, title: t.title, summary: t.summary, chapters: t.chapters, origTitle: orig.title, translatedFrom: lang };
+      } catch (err) {
+        console.warn('translate', err);
+        failed.push({ file: sources[i].file, label, error: '翻译还没完成：' + err.message, retry: true, translate: true });
+        continue;
+      }
+    }
     const words = bookText(book.chapters);
-    if (words < MIN_TEXT) { failed.push({ file: sources[i].file, label, error: '内容是空的或文字太少' }); continue; }
-    let old = null, oldContent = null;
     try {
       old = await DB.getMeta(book.id);
       oldContent = old ? await DB.getContent(book.id) : null;
@@ -376,7 +394,7 @@ async function importBooks(sources, open = true, onProgress) {
       const added = old ? chapters.length - (old.chapterCount || 0) : 0;
       if (added > 0) keep.newChapters = (keep.newChapters || 0) + added;
       // Text first, record second: a failure in between can never leave a record without text
-      await DB.putContent({ id: book.id, chapters });
+      await DB.putContent(orig ? { id: book.id, chapters, orig } : { id: book.id, chapters });
       // 自动归档: rules this book matches put it in a folder and give it tags (auto.js), once per rule
       await DB.putMeta(await AutoRules.apply({
         ...info,
@@ -395,6 +413,7 @@ async function importBooks(sources, open = true, onProgress) {
       if (old) updated++;
       if (old && old.chapterCount === chapters.length && old.words === words) same++;   // already on the shelf, nothing changed
       lastId = book.id; count++;
+      if (orig) Translate.forget(book.id);
     } catch (err) {
       console.error(err);
       try {                                                  // undo this book only

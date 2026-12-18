@@ -376,7 +376,7 @@ const Sync = {
     // so an interruption never loses a work and never imports more than the last group twice
     // (and importing a book again only updates it).
     const total = { count: 0, updated: 0, added: 0, same: 0 };
-    let kept = 0, unsynced = 0, skipped = 0;
+    let kept = 0, unsynced = 0, skipped = 0, trWait = 0;
     for (let i = 0; i < names.length; i += 5) {
       const group = names.slice(i, i + 5), sources = [];
       for (const n of group) {
@@ -387,6 +387,7 @@ const Sync = {
       }
       const res = await importBooks(sources, false);
       const retry = res.failed.filter(f => f.retry).length;
+      trWait += res.failed.filter(f => f.translate).length;
       skipped += res.failed.length - retry;          // no text at all: nothing to retry, but say so
       // A group that hit a storage error stays in the inbox, so nothing is lost and the next launch retries it
       if (retry) kept += retry;
@@ -395,7 +396,8 @@ const Sync = {
       for (const k in total) total[k] += res[k] || 0;
     }
     const msg = [];
-    if (kept) msg.push(`有 ${kept} 篇没能保存，先留在收件箱，下次打开再试`);
+    if (trWait && trWait === kept) msg.push(`${trWait} 篇还没翻译完，先留在收件箱，下次打开 Folio 接着翻`);
+    else if (kept) msg.push(`有 ${kept} 篇没能保存，先留在收件箱，下次打开再试`);
     else if (unsynced) msg.push('收到的作品已存在本机，还没同步到云端，先留在收件箱，下次再试');
     else if (total.count) msg.push((total.added ? '收到 ' : '') + importSummary(total));
     if (skipped) msg.push(`${skipped} 篇没有正文，已跳过`);
