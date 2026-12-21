@@ -80,6 +80,11 @@ R.ways.page=new Set(shown.map(key)).size;
 let imgs=best;R.from='data';
 if(!imgs.length){const byKey=new Map();for(const u of inHtml.concat(shown)){const k=key(u);if(!byKey.has(k))byKey.set(k,u)}imgs=[...byKey.values()];R.from='html'}
 R.count=imgs.length;R.images=imgs;R.sample=inHtml.slice(0,6);
+/* what else is on the page, to see where the note's own pictures are */
+R.allImg=[...document.querySelectorAll('img')].slice(0,40).map(x=>[(x.currentSrc||x.src||'').slice(0,120),x.naturalWidth,x.className.slice(0,40)]);
+R.bg=[...document.querySelectorAll('*')].map(x=>getComputedStyle(x).backgroundImage).filter(b=>b&&b!=='none'&&/url/.test(b)).slice(0,20).map(b=>b.slice(0,140));
+R.canvas=document.querySelectorAll('canvas').length;R.frames=document.querySelectorAll('iframe').length;R.htmlLen=html.length;
+R.swiper=[...document.querySelectorAll('[class*=swiper],[class*=slide],[class*=carousel],[class*=media]')].slice(0,8).map(x=>x.className.slice(0,60));
 if(note){R.title=note.title||note.displayTitle||'';R.author=(note.user&&(note.user.nickname||note.user.nickName||note.user.name))||'';R.type=note.type||''}
 if(!R.title)R.title=document.title;
 R.login=!!document.querySelector('[class*=login]');
