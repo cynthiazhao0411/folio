@@ -56,19 +56,37 @@
 // The bookmark: runs on the note's page. It finds the note's images (from the page's own data, so
 // the ones not swiped to yet count too; otherwise from the pictures on the page), tries to read one
 // image directly (would we be able to keep a copy?), and shows a box with a button to copy the result.
-const PROBE = `(async()=>{try{
-const R={page:location.href,at:new Date().toISOString(),ua:navigator.userAgent.slice(0,80)};
-const S=window.__INITIAL_STATE__;let note=null;
-try{const m=S&&S.note&&S.note.noteDetailMap;const v=m&&(m._value||m);for(const k in v){const n=v[k]&&(v[k].note||v[k]);if(n&&(n.imageList||n.image_list)){note=n;break}}}catch(e){}
-const pick=i=>{const l=i.infoList||i.info_list||[];const d=l.find(x=>/DFT|dft/.test(x.imageScene||x.image_scene||''))||l[l.length-1];return i.urlDefault||i.url_default||(d&&d.url)||i.url||''};
-let imgs=[];
-if(note){R.from='data';R.title=note.title||'';R.author=(note.user&&(note.user.nickname||note.user.nickName))||'';R.desc=(note.desc||'').slice(0,200);R.type=note.type||'';imgs=(note.imageList||note.image_list).map(pick).filter(Boolean)}
-if(!imgs.length){R.from='page';imgs=[...new Set([...document.querySelectorAll('img')].filter(x=>/xhscdn|xiaohongshu/.test(x.src)&&x.naturalWidth>300).map(x=>x.src))];R.title=document.title}
-R.count=imgs.length;R.images=imgs;R.login=!!document.querySelector('.login-container,.login-modal,[class*=login]');
+const PROBE = String.raw`(async()=>{try{
+const R={page:location.href,host:location.host,at:new Date().toISOString(),ua:navigator.userAgent.slice(0,90),globals:[],ways:{}};
+const key=u=>{const m=String(u).split('?')[0].split('!')[0].split('/');return m[m.length-1]||u};
+const isImg=u=>typeof u==='string'&&/^(https?:)?\/\//.test(u)&&/xhscdn|xiaohongshu|xhs/.test(u)&&!/avatar|emoji|icon|logo|\.js|\.css|\.svg/i.test(u);
+const norm=u=>(u.startsWith('//')?'https:'+u:u).replace(/^http:/,'https:');
+let note=null,best=[];
+/* 1. the page's own data: look for a list of pictures anywhere in its global state */
+const roots=['__INITIAL_STATE__','__INITIAL_SSR_STATE__','__NUXT__','__NEXT_DATA__','__SETUP_SERVER_STATE__','__REDUX_STATE__'];
+const seen=new WeakSet();
+const walk=(o,d,path)=>{if(!o||typeof o!=='object'||d>14||seen.has(o))return;seen.add(o);
+ for(const k of ['imageList','image_list','images','imageInfo','pics']){const l=o[k];if(Array.isArray(l)&&l.length){const urls=l.map(i=>{if(typeof i==='string')return i;if(!i)return'';const inf=i.infoList||i.info_list||[];const d2=inf.find(x=>/DFT/i.test(x.imageScene||x.image_scene||''))||inf[inf.length-1];return i.urlDefault||i.url_default||i.urlPre||(d2&&d2.url)||i.url||i.original||''}).filter(isImg).map(norm);if(urls.length>best.length){best=urls;note=o;R.dataPath=path+'.'+k}}}
+ for(const k in o){try{walk(o[k],d+1,path+'.'+k)}catch(e){}}};
+for(const g of roots){if(window[g]){R.globals.push(g);try{walk(window[g],0,g)}catch(e){R.walkError=String(e)}}}
+R.ways.data=best.length;
+/* 2. links to pictures written anywhere in the page's HTML */
+const html=document.documentElement.outerHTML.replace(/\\u002F/g,'/').replace(/\\\//g,'/');
+const inHtml=[...new Set((html.match(/(https?:)?\/\/[a-z0-9.-]*xhscdn\.com\/[^"'\s)<>\\]+/gi)||[]).map(norm))].filter(isImg);
+R.ways.html=inHtml.length;
+/* 3. pictures shown on the page (img and background images) */
+const shown=[...document.querySelectorAll('img')].map(x=>x.currentSrc||x.src).concat([...document.querySelectorAll('[style*="background"]')].map(x=>(x.style.backgroundImage.match(/url\(["']?([^"')]+)/)||[])[1])).filter(isImg).map(norm);
+R.ways.page=new Set(shown.map(key)).size;
+let imgs=best;R.from='data';
+if(!imgs.length){const byKey=new Map();for(const u of inHtml.concat(shown)){const k=key(u);if(!byKey.has(k))byKey.set(k,u)}imgs=[...byKey.values()];R.from='html'}
+R.count=imgs.length;R.images=imgs;R.sample=inHtml.slice(0,6);
+if(note){R.title=note.title||note.displayTitle||'';R.author=(note.user&&(note.user.nickname||note.user.nickName||note.user.name))||'';R.type=note.type||''}
+if(!R.title)R.title=document.title;
+R.login=!!document.querySelector('[class*=login]');
 try{const r=await fetch(imgs[0],{mode:'cors'});const b=await r.blob();R.read='ok '+r.status+' '+b.type+' '+Math.round(b.size/1024)+'KB'}catch(e){R.read='blocked: '+(e&&e.message||e)}
 const t=JSON.stringify(R);const d=document.createElement('div');
-d.style.cssText='position:fixed;left:12px;right:12px;bottom:24px;z-index:2147483647;background:#fffdf8;color:#2b2620;border:1px solid #e4dccd;border-radius:16px;padding:14px;font:15px/1.5 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';
-d.innerHTML='<b>捡手机探测</b><br>找到 <b>'+R.count+'</b> 张图（'+(R.from==='data'?'从笔记数据':'从页面图片')+'）<br>直接读图：'+(R.read.startsWith('ok')?'可以':'不行')+(R.login?'<br>页面上有登录框':'')+'<br><button style="margin-top:8px;font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#a0522d;color:#fff">复制结果</button> <button style="font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#e8dfcf">关闭</button>';
+d.style.cssText='position:fixed;left:12px;right:12px;bottom:24px;z-index:2147483647;background:#fffdf8;color:#2b2620;border:1px solid #e4dccd;border-radius:16px;padding:14px;font:16px/1.5 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';
+d.innerHTML='<b>捡手机探测</b><br>找到 <b>'+R.count+'</b> 张图（数据 '+R.ways.data+' · 网页里 '+R.ways.html+' · 页面上显示 '+R.ways.page+'）<br>直接读图：'+(String(R.read).startsWith('ok')?'可以':'不行')+(R.login?' · 页面上有登录框':'')+'<br><button style="margin-top:8px;font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#a0522d;color:#fff">复制结果</button> <button style="font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#e8dfcf">关闭</button>';
 const [c,x]=d.querySelectorAll('button');
 c.onclick=async()=>{try{await navigator.clipboard.writeText(t);c.textContent='已复制'}catch(e){const a=document.createElement('textarea');a.value=t;d.appendChild(a);a.select();document.execCommand('copy');c.textContent='已复制'}};
 x.onclick=()=>d.remove();document.body.appendChild(d);
@@ -91,9 +109,9 @@ document.getElementById('show').onclick = async () => {
   let ok = 0, bad = 0, read = '';
   const say = () => {
     res.innerHTML = `笔记：${R.title || '（无标题）'}${R.author ? ' · ' + R.author : ''}<br>` +
-      `书签找到 <b>${imgs.length}</b> 张（${R.from === 'data' ? '从笔记数据' : '从页面图片'}）；在小红书页面上直接读图：${String(R.read).startsWith('ok') ? '可以' : '不行'}<br>` +
+      `书签找到 <b>${imgs.length}</b> 张（数据 ${R.ways?.data ?? '?'} · 网页里 ${R.ways?.html ?? '?'} · 页面上显示 ${R.ways?.page ?? '?'}）；在小红书页面上直接读图：${String(R.read).startsWith('ok') ? '可以' : '不行'}<br>` +
       `在这里显示：<b>${ok}</b> 张成功${bad ? `，<b>${bad}</b> 张失败` : ''}${read ? `<br>从这里读图（能不能存一份）：${read}` : ''}<br>` +
-      `请截图这一栏，连同你自己数的图片张数一起发给我。`;
+      `请截图这一栏，连同你自己数的图片张数一起发给我；也可以把复制的结果直接贴给我。`;
   };
   say();
   for (const [i, u] of imgs.entries()) {
