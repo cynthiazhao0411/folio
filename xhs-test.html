@@ -59,7 +59,7 @@
 const PROBE = String.raw`(async()=>{try{
 const R={page:location.href,host:location.host,at:new Date().toISOString(),ua:navigator.userAgent.slice(0,90),globals:[],ways:{}};
 const key=u=>{const m=String(u).split('?')[0].split('!')[0].split('/');return m[m.length-1]||u};
-const isImg=u=>typeof u==='string'&&/^(https?:)?\/\//.test(u)&&/xhscdn|xiaohongshu|xhs/.test(u)&&!/avatar|emoji|icon|logo|\.js|\.css|\.svg/i.test(u);
+const isImg=u=>typeof u==='string'&&/^(https?:)?\/\//.test(u)&&/xhscdn|xiaohongshu|xhs|rednote/i.test(u)&&!/avatar|emoji|icon|logo|\.js|\.css|\.svg/i.test(u);
 const norm=u=>(u.startsWith('//')?'https:'+u:u).replace(/^http:/,'https:');
 let note=null,best=[];
 /* 1. the page's own data: look for a list of pictures anywhere in its global state */
@@ -72,12 +72,15 @@ for(const g of roots){if(window[g]){R.globals.push(g);try{walk(window[g],0,g)}ca
 R.ways.data=best.length;
 /* 2. links to pictures written anywhere in the page's HTML */
 const html=document.documentElement.outerHTML.replace(/\\u002F/g,'/').replace(/\\\//g,'/');
-const inHtml=[...new Set((html.match(/(https?:)?\/\/[a-z0-9.-]*xhscdn\.com\/[^"'\s)<>\\]+/gi)||[]).map(norm))].filter(isImg);
+const inHtml=[...new Set((html.match(/(https?:)?\/\/[a-z0-9.-]*(?:xhscdn|rednote|xiaohongshu)[a-z0-9.-]*\/[^"'\s)<>\\]+/gi)||[]).map(norm))].filter(isImg);
 R.ways.html=inHtml.length;
 /* 3. pictures shown on the page (img and background images) */
 const shown=[...document.querySelectorAll('img')].map(x=>x.currentSrc||x.src).concat([...document.querySelectorAll('[style*="background"]')].map(x=>(x.style.backgroundImage.match(/url\(["']?([^"')]+)/)||[])[1])).filter(isImg).map(norm);
 R.ways.page=new Set(shown.map(key)).size;
-let imgs=best;R.from='data';
+/* 4. the pictures in the note's own carousel, in order (whatever server they come from) */
+const car=[];for(const it of document.querySelectorAll('[class*=carousel-item],[class*=swiper-slide]')){const im=it.querySelector('img');const u=im&&(im.currentSrc||im.src||im.getAttribute('data-src'));if(u&&!/^data:/.test(u))car.push(norm(u))}
+const carU=[...new Map(car.map(u=>[key(u),u])).values()];R.ways.carousel=carU.length;
+let imgs=best;R.from='data';if(carU.length>imgs.length){imgs=carU;R.from='carousel'}
 if(!imgs.length){const byKey=new Map();for(const u of inHtml.concat(shown)){const k=key(u);if(!byKey.has(k))byKey.set(k,u)}imgs=[...byKey.values()];R.from='html'}
 R.count=imgs.length;R.images=imgs;R.sample=inHtml.slice(0,6);
 /* what else is on the page, to see where the note's own pictures are */
@@ -91,7 +94,7 @@ R.login=!!document.querySelector('[class*=login]');
 try{const r=await fetch(imgs[0],{mode:'cors'});const b=await r.blob();R.read='ok '+r.status+' '+b.type+' '+Math.round(b.size/1024)+'KB'}catch(e){R.read='blocked: '+(e&&e.message||e)}
 const t=JSON.stringify(R);const d=document.createElement('div');
 d.style.cssText='position:fixed;left:12px;right:12px;bottom:24px;z-index:2147483647;background:#fffdf8;color:#2b2620;border:1px solid #e4dccd;border-radius:16px;padding:14px;font:16px/1.5 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';
-d.innerHTML='<b>捡手机探测</b><br>找到 <b>'+R.count+'</b> 张图（数据 '+R.ways.data+' · 网页里 '+R.ways.html+' · 页面上显示 '+R.ways.page+'）<br>直接读图：'+(String(R.read).startsWith('ok')?'可以':'不行')+(R.login?' · 页面上有登录框':'')+'<br><button style="margin-top:8px;font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#a0522d;color:#fff">复制结果</button> <button style="font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#e8dfcf">关闭</button>';
+d.innerHTML='<b>捡手机探测</b><br>找到 <b>'+R.count+'</b> 张图（轮播 '+R.ways.carousel+' · 数据 '+R.ways.data+' · 网页里 '+R.ways.html+' · 页面上显示 '+R.ways.page+'）<br>直接读图：'+(String(R.read).startsWith('ok')?'可以':'不行')+(R.login?' · 页面上有登录框':'')+'<br><button style="margin-top:8px;font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#a0522d;color:#fff">复制结果</button> <button style="font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#e8dfcf">关闭</button>';
 const [c,x]=d.querySelectorAll('button');
 c.onclick=async()=>{try{await navigator.clipboard.writeText(t);c.textContent='已复制'}catch(e){const a=document.createElement('textarea');a.value=t;d.appendChild(a);a.select();document.execCommand('copy');c.textContent='已复制'}};
 x.onclick=()=>d.remove();document.body.appendChild(d);
@@ -114,7 +117,7 @@ document.getElementById('show').onclick = async () => {
   let ok = 0, bad = 0, read = '';
   const say = () => {
     res.innerHTML = `笔记：${R.title || '（无标题）'}${R.author ? ' · ' + R.author : ''}<br>` +
-      `书签找到 <b>${imgs.length}</b> 张（数据 ${R.ways?.data ?? '?'} · 网页里 ${R.ways?.html ?? '?'} · 页面上显示 ${R.ways?.page ?? '?'}）；在小红书页面上直接读图：${String(R.read).startsWith('ok') ? '可以' : '不行'}<br>` +
+      `书签找到 <b>${imgs.length}</b> 张（轮播 ${R.ways?.carousel ?? '?'} · 数据 ${R.ways?.data ?? '?'} · 网页里 ${R.ways?.html ?? '?'} · 页面上显示 ${R.ways?.page ?? '?'}）；在小红书页面上直接读图：${String(R.read).startsWith('ok') ? '可以' : '不行'}<br>` +
       `在这里显示：<b>${ok}</b> 张成功${bad ? `，<b>${bad}</b> 张失败` : ''}${read ? `<br>从这里读图（能不能存一份）：${read}` : ''}<br>` +
       `请截图这一栏，连同你自己数的图片张数一起发给我；也可以把复制的结果直接贴给我。`;
   };
