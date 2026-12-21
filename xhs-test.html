@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>捡手机探测</title>
+<style>
+  body { font: 16px/1.6 -apple-system, "PingFang SC", sans-serif; margin: 0; padding: 16px 16px calc(24px + env(safe-area-inset-bottom)); background: #f7f3ea; color: #2b2620; }
+  h1 { font-size: 21px; margin: 4px 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 6px; }
+  p, li { font-size: 14.5px; color: #4a4138; }
+  ol { padding-left: 1.3em; margin: 4px 0; }
+  .box { background: #fffdf8; border: 1px solid #e4dccd; border-radius: 14px; padding: 12px 14px; margin-bottom: 12px; }
+  button { font: inherit; font-size: 15px; padding: 10px 16px; border-radius: 999px; border: 0; background: #a0522d; color: #fff; margin: 4px 6px 4px 0; }
+  button.ghost { background: #e8dfcf; color: #2b2620; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 90px; font: 12px/1.4 ui-monospace, Menlo, monospace; border-radius: 10px; border: 1px solid #e4dccd; padding: 8px; }
+  #res { font-size: 14.5px; }
+  #res b { color: #a0522d; }
+  #strip { margin: 0 -16px; }
+  #strip img { display: block; width: 100%; height: auto; margin: 0; }
+  #strip .bad { padding: 14px; text-align: center; color: #b23a2a; font-size: 13px; background: #fbeae6; }
+</style>
+</head>
+<body>
+<h1>捡手机探测</h1>
+<p>只用来测试：小红书的图片笔记，不登录时能不能拿到全部原图、能不能在 Folio 里竖着连成一条看。不会改动书架和任何数据。</p>
+
+<div class="box">
+  <h2>① 加一个探测书签（只做一次）</h2>
+  <ol>
+    <li>点下面的按钮，复制探测书签。</li>
+    <li>在 Safari 里随便收藏一个网页，然后编辑这个书签：名字改成「捡手机探测」，地址整个换成刚复制的内容。</li>
+  </ol>
+  <button id="copyBm">复制探测书签</button> <span id="copied"></span>
+</div>
+
+<div class="box">
+  <h2>② 在小红书网页上点它</h2>
+  <ol>
+    <li>在小红书 App 里打开一篇捡手机图片笔记（最好也试一篇作者关了保存的），点分享 → 复制链接。</li>
+    <li>在 Safari 里打开这个链接，<b>不要登录</b>。先自己看看：能不能左右滑看到全部图片？一共几张？</li>
+    <li>点「捡手机探测」书签。页面上会出现一个框，写着找到几张图，点框里的「复制结果」。</li>
+  </ol>
+</div>
+
+<div class="box">
+  <h2>③ 回到这一页，粘贴结果</h2>
+  <textarea id="paste" placeholder="把复制的结果粘贴到这里"></textarea>
+  <button id="show">显示成长条</button> <button class="ghost" id="clear">清空</button>
+  <div id="res"></div>
+</div>
+<div id="strip"></div>
+
+<script>
+// The bookmark: runs on the note's page. It finds the note's images (from the page's own data, so
+// the ones not swiped to yet count too; otherwise from the pictures on the page), tries to read one
+// image directly (would we be able to keep a copy?), and shows a box with a button to copy the result.
+const PROBE = `(async()=>{try{
+const R={page:location.href,at:new Date().toISOString(),ua:navigator.userAgent.slice(0,80)};
+const S=window.__INITIAL_STATE__;let note=null;
+try{const m=S&&S.note&&S.note.noteDetailMap;const v=m&&(m._value||m);for(const k in v){const n=v[k]&&(v[k].note||v[k]);if(n&&(n.imageList||n.image_list)){note=n;break}}}catch(e){}
+const pick=i=>{const l=i.infoList||i.info_list||[];const d=l.find(x=>/DFT|dft/.test(x.imageScene||x.image_scene||''))||l[l.length-1];return i.urlDefault||i.url_default||(d&&d.url)||i.url||''};
+let imgs=[];
+if(note){R.from='data';R.title=note.title||'';R.author=(note.user&&(note.user.nickname||note.user.nickName))||'';R.desc=(note.desc||'').slice(0,200);R.type=note.type||'';imgs=(note.imageList||note.image_list).map(pick).filter(Boolean)}
+if(!imgs.length){R.from='page';imgs=[...new Set([...document.querySelectorAll('img')].filter(x=>/xhscdn|xiaohongshu/.test(x.src)&&x.naturalWidth>300).map(x=>x.src))];R.title=document.title}
+R.count=imgs.length;R.images=imgs;R.login=!!document.querySelector('.login-container,.login-modal,[class*=login]');
+try{const r=await fetch(imgs[0],{mode:'cors'});const b=await r.blob();R.read='ok '+r.status+' '+b.type+' '+Math.round(b.size/1024)+'KB'}catch(e){R.read='blocked: '+(e&&e.message||e)}
+const t=JSON.stringify(R);const d=document.createElement('div');
+d.style.cssText='position:fixed;left:12px;right:12px;bottom:24px;z-index:2147483647;background:#fffdf8;color:#2b2620;border:1px solid #e4dccd;border-radius:16px;padding:14px;font:15px/1.5 -apple-system,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.25)';
+d.innerHTML='<b>捡手机探测</b><br>找到 <b>'+R.count+'</b> 张图（'+(R.from==='data'?'从笔记数据':'从页面图片')+'）<br>直接读图：'+(R.read.startsWith('ok')?'可以':'不行')+(R.login?'<br>页面上有登录框':'')+'<br><button style="margin-top:8px;font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#a0522d;color:#fff">复制结果</button> <button style="font:inherit;padding:8px 14px;border:0;border-radius:99px;background:#e8dfcf">关闭</button>';
+const [c,x]=d.querySelectorAll('button');
+c.onclick=async()=>{try{await navigator.clipboard.writeText(t);c.textContent='已复制'}catch(e){const a=document.createElement('textarea');a.value=t;d.appendChild(a);a.select();document.execCommand('copy');c.textContent='已复制'}};
+x.onclick=()=>d.remove();document.body.appendChild(d);
+}catch(e){alert('捡手机探测出错：'+(e&&e.message||e))}})();`;
+const BOOKMARK = 'javascript:' + encodeURIComponent(PROBE);
+
+document.getElementById('copyBm').onclick = async () => {
+  try { await navigator.clipboard.writeText(BOOKMARK); }
+  catch { const a = document.createElement('textarea'); a.value = BOOKMARK; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); }
+  document.getElementById('copied').textContent = '已复制';
+};
+
+// Paste: show every image one under another, as the reading mode would, and say what worked
+document.getElementById('show').onclick = async () => {
+  const res = document.getElementById('res'), strip = document.getElementById('strip');
+  strip.innerHTML = ''; res.textContent = '';
+  let R;
+  try { R = JSON.parse(document.getElementById('paste').value.trim()); } catch { res.textContent = '粘贴的内容不对，请重新复制结果。'; return; }
+  const imgs = R.images || [];
+  let ok = 0, bad = 0, read = '';
+  const say = () => {
+    res.innerHTML = `笔记：${R.title || '（无标题）'}${R.author ? ' · ' + R.author : ''}<br>` +
+      `书签找到 <b>${imgs.length}</b> 张（${R.from === 'data' ? '从笔记数据' : '从页面图片'}）；在小红书页面上直接读图：${String(R.read).startsWith('ok') ? '可以' : '不行'}<br>` +
+      `在这里显示：<b>${ok}</b> 张成功${bad ? `，<b>${bad}</b> 张失败` : ''}${read ? `<br>从这里读图（能不能存一份）：${read}` : ''}<br>` +
+      `请截图这一栏，连同你自己数的图片张数一起发给我。`;
+  };
+  say();
+  for (const [i, u] of imgs.entries()) {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.alt = `第 ${i + 1} 张`;
+    img.onload = () => { ok++; say(); };
+    img.onerror = () => { bad++; const d = document.createElement('div'); d.className = 'bad'; d.textContent = `第 ${i + 1} 张显示不出来`; img.replaceWith(d); say(); };
+    img.src = u;
+    strip.appendChild(img);
+  }
+  if (imgs[0]) {
+    try { const r = await fetch(imgs[0], { mode: 'cors', referrerPolicy: 'no-referrer' }); const b = await r.blob(); read = `可以（${Math.round(b.size / 1024)} KB）`; }
+    catch (e) { read = '不行'; }
+    say();
+  }
+};
+document.getElementById('clear').onclick = () => { document.getElementById('paste').value = ''; document.getElementById('strip').innerHTML = ''; document.getElementById('res').textContent = ''; };
+</script>
+</body>
+</html>
